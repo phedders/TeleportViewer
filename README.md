@@ -1,0 +1,209 @@
+# teleport-viewer
+
+A standalone viewer for [OBS Teleport](https://github.com/fzwoch/obs-teleport)
+streams. It receives the same JPEG + PCM feed the OBS plugin sends, so you can
+watch a Teleport source **without installing OBS on the viewing machine**.
+
+Two clients are included:
+
+1. **Native window** — winit + softbuffer, with audio playback. Runs natively on
+   **Wayland** and **X11** (the backend is selected at runtime) and falls back
+   gracefully to video-only if no audio device exists.
+2. **Browser client** — an optional built-in MJPEG HTTP server. It needs no
+   display server at all and is ideal for headless boxes, SSH sessions or
+   showing the feed to several people at once.
+
+```
+$ teleport-viewer --list
+Discovered 2 stream(s):
+
+  NAME         ADDRESS              A/V   VERSION
+  studio-pc    192.168.1.10:9998    yes   1.0.0
+  stage-left   192.168.1.11:41273   yes   1.0.0
+
+$ teleport-viewer --stream studio
+# native window opens, audio plays
+
+$ teleport-viewer --http 0.0.0.0:8080
+# open http://<this-host>:8080/ in any browser
+```
+
+## Features
+
+- Multicast discovery using the same `239.255.255.250:9999` announcements as
+  the OBS plugin (the sender's real port is discovered automatically, which
+  matters because OBS Teleport uses a random port by default).
+- Direct connection with `--connect host:port`.
+- Native window on Wayland or X11, resizable, aspect-ratio preserving,
+  letterboxed. `Esc` / `Q` quits.
+- Audio playback through the default device: all libobs sample formats
+  (u8/s16/s32/float, interleaved or planar), channel mapping and linear
+  resampling to the device rate.
+- Browser MJPEG mode with `/`, `/stream.mjpg`, `/snapshot.jpg` and `/status`.
+- Bounded queues: a slow decoder drops frames instead of increasing latency.
+- Automatic reconnect when the sender disconnects.
+- Logging with `-v` / `-vv`.
+
+## Build
+
+Requires Rust 1.86 or newer.
+
+Linux build dependencies (Debian/Ubuntu):
+
+```sh
+sudo apt install build-essential pkg-config \
+    libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev
+```
+
+Fedora:
+
+```sh
+sudo dnf install gcc pkg-config alsa-lib-devel \
+    libxkbcommon-devel wayland-devel libX11-devel
+```
+
+```sh
+cargo build --release
+./target/release/teleport-viewer --help
+```
+
+The release profile enables thin LTO; build time is mostly winit/softbuffer.
+
+## Usage
+
+```
+Usage: teleport-viewer [OPTIONS]
+
+Options:
+  -c, --connect <HOST:PORT>  Connect directly instead of discovering a sender
+  -l, --list                 List discovered streams and exit
+      --stream <NAME>        Only use discovered streams whose name contains this
+      --timeout <SECONDS>    Discovery wait [default: 5]
+      --no-audio             Do not play audio
+      --http [<ADDR:PORT>]   Serve MJPEG over HTTP instead of opening a window
+                             [default listen address: 127.0.0.1:8080]
+  -v, --verbose...           Increase log verbosity
+  -h, --help
+  -V, --version
+```
+
+Examples:
+
+```sh
+# Discover and open the first stream
+teleport-viewer
+
+# Pick a stream by name (case-insensitive substring)
+teleport-viewer --stream studio
+
+# Skip discovery
+teleport-viewer --connect 192.168.1.10:9998
+
+# Find the port to use with --connect
+teleport-viewer --list --timeout 3
+
+# Browser client on the LAN
+teleport-viewer --http 0.0.0.0:8080
+
+# Headless / no audio device
+teleport-viewer --no-audio --connect 192.168.1.10:9998
+```
+
+### Setting up the sender
+
+In OBS: `Tools -> Teleport`, enable **Teleport Enabled**, and optionally set a
+name and a fixed port. A Teleport **source** can be used instead of the output
+for async sources. The viewer only needs the announced name/address.
+
+If discovery is blocked, use a fixed port in the sender and `--connect`.
+
+## Wayland and X11
+
+winit chooses the backend at runtime:
+
+- If `WAYLAND_DISPLAY` (or `WAYLAND_SOCKET`) is set, the Wayland backend is used.
+- Otherwise, if `DISPLAY` is set, the X11 backend is used.
+
+Both backends are compiled in, including keyboard handling through xkbcommon.
+
+```sh
+# Force X11 (for example under XWayland)
+env -u WAYLAND_DISPLAY ./target/release/teleport-viewer
+
+# Force Wayland
+WAYLAND_DISPLAY=wayland-1 DISPLAY= ./target/release/teleport-viewer
+```
+
+On a tiling compositor the window may be tiled to an aspect ratio different
+from the video. The viewer letterboxes the image, so nothing is cropped.
+
+The browser client (`--http`) is display-server agnostic and works with no
+`DISPLAY`/`WAYLAND_DISPLAY` at all.
+
+## HTTP client
+
+| Route           | Description                                        |
+|-----------------|----------------------------------------------------|
+| `/`             | Minimal full-window viewer page                    |
+| `/stream.mjpg`  | `multipart/x-mixed-replace` MJPEG stream            |
+| `/snapshot.jpg` | Newest frame, or `503` before the first frame      |
+| `/status`       | JSON: name, connected, width, height, frames, clients |
+
+The HTTP mode passes JPEG frames through without decoding (except once to learn
+the resolution), so it is cheap enough for small machines. **Audio is not
+forwarded in browser mode.**
+
+The server is unauthenticated. Bind to `127.0.0.1` (the default) unless you
+intend to share the feed on a trusted LAN.
+
+## Testing without OBS
+
+`tools/fake_sender.py` implements the sender side of the protocol with a color
+bar test pattern and a 440 Hz tone:
+
+```sh
+python3 -m pip install pillow
+./tools/fake_sender.py --port 9998 --name fake
+
+# in another terminal:
+./target/release/teleport-viewer --connect 127.0.0.1:9998
+./target/release/teleport-viewer --list --timeout 3
+./target/release/teleport-viewer --connect 127.0.0.1:9998 --http 0.0.0.0:8080
+```
+
+It also sends the same multicast announcement, so discovery can be tested
+end-to-end.
+
+## Architecture
+
+| Module             | Responsibility                                              |
+|--------------------|-------------------------------------------------------------|
+| `src/protocol.rs`  | Packet framing, JPEG/WAVE headers, audio format enum        |
+| `src/discovery.rs` | Multicast group join, announcement parsing                  |
+| `src/transport.rs` | TCP receiver thread, bounded channel, reconnect loop        |
+| `src/decode.rs`    | JPEG decode into `0x00RRGGBB` framebuffer                   |
+| `src/audio.rs`     | PCM conversion, channel map, resampling, cpal playback      |
+| `src/window.rs`    | winit event loop, softbuffer surface, scaling/presentation  |
+| `src/http.rs`      | Standalone MJPEG HTTP server                                |
+| `src/main.rs`      | CLI, stream discovery/selection, mode dispatch              |
+
+The wire format is documented in [docs/protocol.md](docs/protocol.md).
+
+## Limitations
+
+- Video and audio are played as they arrive; OBS timestamps are parsed but not
+  yet used for strict lip-sync. Audio is buffered up to ~4 seconds and old
+  samples are dropped to keep latency bounded.
+- Audio is best-effort: if the device cannot be opened, video continues.
+- No recording/muxing to a file yet.
+- No HDR/color management. Teleport sends 8-bit JPEG; the embedded color matrix
+  is parsed but not applied.
+- No encryption or authentication (the OBS Teleport protocol itself has none).
+- No NDI compatibility, by design — Teleport is not NDI.
+- Hardware decoding is not used; 1080p JPEG decoding is comfortable on a modern
+  CPU, 4K may be heavier.
+
+## License
+
+GPL-2.0-or-later. The protocol was reverse engineered from the GPL-2.0
+obs-teleport plugin by Florian Zwoch.
