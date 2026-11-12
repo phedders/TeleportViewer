@@ -17,13 +17,13 @@ Requires Pillow (python3-pil) for JPEG generation.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import math
 import socket
 import struct
 import threading
 import time
-from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -84,9 +84,9 @@ def make_frames(width: int, height: int, count: int) -> list[bytes]:
             fill=(160, 160, 160),
         )
 
-        out = Path("/tmp") / "teleport-fake-frame.jpg"
+        out = io.BytesIO()
         image.save(out, format="JPEG", quality=85)
-        frames.append(out.read_bytes())
+        frames.append(out.getvalue())
 
     return frames
 
