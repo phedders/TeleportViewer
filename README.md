@@ -181,7 +181,7 @@ teleport-viewer --no-audio --connect 192.168.1.10:9998
 | Key | Action |
 |-----|--------|
 | `1`-`9` | Connect to the nth source in the discovered list |
-| `S` | Open or close the full source menu |
+| `M` | Open or close the full source menu |
 | `Up` / `Down`, `Home` / `End` | Move the menu selection |
 | `Enter` / `Space` | Watch the selected source in the menu |
 | Mouse | Hover a menu row, click to watch it |
@@ -197,7 +197,7 @@ The HUD lists up to nine discovered sources, shows `>` on the selected one and
 displays the protocol version, resolution, JPEG frame rate, dropped/packet
 counters, received bytes and audio rate/channels/format.
 
-Press `S` to see every discovered source, including more than nine, with its
+Press `M` to see every discovered source, including more than nine, with its
 address, port, version and audio/video capability. The menu scrolls
 automatically as you move the selection, and rows can be clicked with the
 mouse.

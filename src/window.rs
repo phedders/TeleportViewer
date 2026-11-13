@@ -682,10 +682,9 @@ impl App {
             center,
             scale,
             help: if width < 700 {
-                "1-9 src  S all  Tab  F  H  Esc".to_string()
+                "1-9 src  M menu  Tab  F  H  Esc".to_string()
             } else {
-                "1-9 source   S all sources   Tab/Shift+Tab   F fullscreen   H hud   Esc quit"
-                    .to_string()
+                "1-9 source   M menu   Tab/Shift+Tab   F fullscreen   H hud   Esc quit".to_string()
             },
         }
     }
@@ -779,7 +778,7 @@ impl App {
                     self.dirty = true;
                 }
                 Key::Named(NamedKey::Enter) => self.activate_menu_source(),
-                Key::Character(text) if text.eq_ignore_ascii_case("s") => self.close_source_menu(),
+                Key::Character(text) if text.eq_ignore_ascii_case("m") => self.close_source_menu(),
                 Key::Character(text) if text.as_str() == " " => self.activate_menu_source(),
                 _ => {}
             }
@@ -814,7 +813,7 @@ impl App {
                         self.hud_visible = !self.hud_visible;
                         self.dirty = true;
                     }
-                    "s" => self.open_source_menu(),
+                    "m" => self.open_source_menu(),
                     "q" => event_loop.exit(),
                     "]" => self.cycle_source(1),
                     "[" => self.cycle_source(-1),
@@ -899,9 +898,9 @@ impl App {
             format!("Teleport sources  {}/{}", selected + 1, count)
         };
         let footer = if count == 0 {
-            "S/Esc close".to_string()
+            "M/Esc close".to_string()
         } else {
-            "Up/Down select   Enter watch   click row   S/Esc close".to_string()
+            "Up/Down select   Enter watch   click row   M/Esc close".to_string()
         };
 
         let mut max_text = hud::text_width(&title, scale).max(hud::text_width(&footer, scale));
