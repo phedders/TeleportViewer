@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalSize};
-use winit::event::{ElementState, KeyEvent, WindowEvent};
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Fullscreen, Window, WindowId};
@@ -89,6 +89,26 @@ struct AudioInfo {
     format: AudioFormat,
 }
 
+#[derive(Clone)]
+struct MenuRow {
+    index: usize,
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+}
+
+struct MenuLayout {
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+    title: String,
+    footer: String,
+    scale: usize,
+    rows: Vec<MenuRow>,
+}
+
 struct App {
     tx: mpsc::SyncSender<Event>,
     rx: Receiver<Event>,
@@ -129,6 +149,10 @@ struct App {
     hud_visible: bool,
     fullscreen: bool,
     modifiers: ModifiersState,
+    menu_open: bool,
+    menu_selected: usize,
+    menu_rows: Vec<MenuRow>,
+    cursor_position: Option<PhysicalPosition<f64>>,
 
     fatal: Option<anyhow::Error>,
 }
@@ -180,6 +204,10 @@ impl App {
             hud_visible: true,
             fullscreen: false,
             modifiers: ModifiersState::empty(),
+            menu_open: false,
+            menu_selected: 0,
+            menu_rows: Vec::new(),
+            cursor_position: None,
             fatal: None,
         }
     }
@@ -308,8 +336,57 @@ impl App {
             changed = true;
         }
         if changed {
+            if self.sources.is_empty() {
+                self.menu_selected = 0;
+            } else if self.menu_selected >= self.sources.len() {
+                self.menu_selected = self.sources.len() - 1;
+            }
             self.dirty = true;
         }
+    }
+
+    fn open_source_menu(&mut self) {
+        self.menu_open = true;
+        self.menu_selected = self.current_source_index().unwrap_or(0);
+        self.dirty = true;
+    }
+
+    fn close_source_menu(&mut self) {
+        self.menu_open = false;
+        self.menu_rows.clear();
+        self.dirty = true;
+    }
+
+    fn menu_move(&mut self, delta: isize) {
+        if self.sources.is_empty() {
+            return;
+        }
+        let last = self.sources.len() - 1;
+        let selected = self.menu_selected as isize + delta;
+        self.menu_selected = selected.clamp(0, last as isize) as usize;
+        self.dirty = true;
+    }
+
+    fn activate_menu_source(&mut self) {
+        if let Some(source) = self.sources.get(self.menu_selected).cloned() {
+            let addr = source.stream_addr();
+            self.close_source_menu();
+            self.connect(source.name, addr);
+        }
+    }
+
+    fn menu_row_at(&self, position: PhysicalPosition<f64>) -> Option<usize> {
+        let x = position.x;
+        let y = position.y;
+        self.menu_rows
+            .iter()
+            .find(|row| {
+                x >= row.x as f64
+                    && x < (row.x + row.width) as f64
+                    && y >= row.y as f64
+                    && y < (row.y + row.height) as f64
+            })
+            .map(|row| row.index)
     }
 
     fn current_source_index(&self) -> Option<usize> {
@@ -425,6 +502,15 @@ impl App {
         };
 
         let overlay = self.build_overlay(width.get() as usize, height.get() as usize);
+        let menu = if self.menu_open {
+            Some(self.compute_menu_layout(width.get() as usize, height.get() as usize))
+        } else {
+            None
+        };
+        self.menu_rows = menu
+            .as_ref()
+            .map(|layout| layout.rows.clone())
+            .unwrap_or_default();
 
         let Some(surface) = self.surface.as_mut() else {
             return Ok(());
@@ -455,6 +541,17 @@ impl App {
                 width.get() as usize,
                 height.get() as usize,
                 &overlay,
+            );
+        }
+
+        if let Some(menu) = &menu {
+            draw_source_menu(
+                &mut destination,
+                width.get() as usize,
+                height.get() as usize,
+                &self.sources,
+                self.menu_selected,
+                menu,
             );
         }
 
@@ -585,9 +682,10 @@ impl App {
             center,
             scale,
             help: if width < 700 {
-                "1-9 src  Tab  F  H  Esc".to_string()
+                "1-9 src  S all  Tab  F  H  Esc".to_string()
             } else {
-                "1-9 source   Tab/Shift+Tab next/prev   F fullscreen   H hud   Esc quit".to_string()
+                "1-9 source   S all sources   Tab/Shift+Tab   F fullscreen   H hud   Esc quit"
+                    .to_string()
             },
         }
     }
@@ -665,6 +763,29 @@ impl App {
             return;
         }
 
+        if self.menu_open {
+            match &event.logical_key {
+                Key::Named(NamedKey::Escape) => self.close_source_menu(),
+                Key::Named(NamedKey::ArrowUp) | Key::Named(NamedKey::PageUp) => self.menu_move(-1),
+                Key::Named(NamedKey::ArrowDown) | Key::Named(NamedKey::PageDown) => {
+                    self.menu_move(1)
+                }
+                Key::Named(NamedKey::Home) => {
+                    self.menu_selected = 0;
+                    self.dirty = true;
+                }
+                Key::Named(NamedKey::End) => {
+                    self.menu_selected = self.sources.len().saturating_sub(1);
+                    self.dirty = true;
+                }
+                Key::Named(NamedKey::Enter) => self.activate_menu_source(),
+                Key::Character(text) if text.eq_ignore_ascii_case("s") => self.close_source_menu(),
+                Key::Character(text) if text.as_str() == " " => self.activate_menu_source(),
+                _ => {}
+            }
+            return;
+        }
+
         match &event.logical_key {
             Key::Named(NamedKey::Escape) => {
                 if self.fullscreen {
@@ -693,6 +814,7 @@ impl App {
                         self.hud_visible = !self.hud_visible;
                         self.dirty = true;
                     }
+                    "s" => self.open_source_menu(),
                     "q" => event_loop.exit(),
                     "]" => self.cycle_source(1),
                     "[" => self.cycle_source(-1),
@@ -741,6 +863,91 @@ impl App {
         }
         self.dirty = true;
     }
+
+    fn compute_menu_layout(&self, width: usize, height: usize) -> MenuLayout {
+        let scale = if width >= 1400 && height >= 800 {
+            3
+        } else if width >= 760 && height >= 430 {
+            2
+        } else {
+            1
+        };
+        let margin = 16 * scale;
+        let padding = 10 * scale;
+        let line_height = (hud::font::GLYPH_HEIGHT + 2) * scale;
+        let row_height = line_height * 2 + 4 * scale;
+        let header_height = line_height + padding;
+        let footer_height = line_height + padding;
+
+        let count = self.sources.len();
+        let max_rows = ((height
+            .saturating_sub(2 * margin + header_height + footer_height + 2 * padding))
+            / row_height)
+            .max(1);
+        let visible_count = count.min(max_rows);
+        let selected = self.menu_selected.min(count.saturating_sub(1));
+
+        let mut start = 0;
+        if visible_count > 0 && selected >= visible_count {
+            start = selected + 1 - visible_count;
+        }
+        start = start.min(count.saturating_sub(visible_count));
+
+        let title = if count == 0 {
+            "Teleport sources".to_string()
+        } else {
+            format!("Teleport sources  {}/{}", selected + 1, count)
+        };
+        let footer = if count == 0 {
+            "S/Esc close".to_string()
+        } else {
+            "Up/Down select   Enter watch   click row   S/Esc close".to_string()
+        };
+
+        let mut max_text = hud::text_width(&title, scale).max(hud::text_width(&footer, scale));
+        for source in self.sources.iter().skip(start).take(visible_count) {
+            max_text = max_text
+                .max(hud::text_width(&format!("  {}", source.name), scale))
+                .max(hud::text_width(&source_info_text(source), scale));
+        }
+        if count == 0 {
+            max_text = max_text.max(hud::text_width("no sources discovered yet", scale));
+        }
+
+        let panel_width = (max_text + padding * 2)
+            .min(width.saturating_sub(2 * margin))
+            .max(scale * 80);
+        let content_height = if visible_count == 0 {
+            line_height + padding
+        } else {
+            visible_count * row_height
+        };
+        let panel_height = header_height + content_height + footer_height + padding;
+        let x = width.saturating_sub(panel_width) / 2;
+        let y = height.saturating_sub(panel_height) / 2;
+
+        let mut rows = Vec::with_capacity(visible_count);
+        for offset in 0..visible_count {
+            rows.push(MenuRow {
+                index: start + offset,
+                x: x + padding,
+                y: y + header_height + offset * row_height,
+                width: panel_width.saturating_sub(2 * padding),
+                height: row_height,
+            });
+        }
+
+        MenuLayout {
+            x,
+            y,
+            width: panel_width,
+            height: panel_height,
+            title,
+            footer,
+            scale,
+            rows,
+        }
+    }
 }
 
 impl ApplicationHandler for App {
@@ -768,6 +975,31 @@ impl ApplicationHandler for App {
             }
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.modifiers = modifiers.state();
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor_position = Some(position);
+                if self.menu_open {
+                    if let Some(index) = self.menu_row_at(position) {
+                        if self.menu_selected != index {
+                            self.menu_selected = index;
+                            self.dirty = true;
+                        }
+                    }
+                }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => {
+                if self.menu_open {
+                    if let Some(position) = self.cursor_position {
+                        if let Some(index) = self.menu_row_at(position) {
+                            self.menu_selected = index;
+                            self.activate_menu_source();
+                        }
+                    }
+                }
             }
             WindowEvent::Resized(size) => {
                 if size.width > 0 && size.height > 0 {
@@ -996,6 +1228,142 @@ fn draw_overlay(dst: &mut [u32], width: usize, height: usize, overlay: &Overlay)
             text_height + padding * 4,
         );
         hud::draw_text(dst, width, height, x, y, center_scale, text, *color);
+    }
+}
+
+fn source_info_text(source: &Announcement) -> String {
+    let version = if source.version.is_empty() {
+        String::new()
+    } else {
+        format!("  v{}", source.version)
+    };
+    let kind = if source.audio_and_video {
+        "video+audio"
+    } else {
+        "video"
+    };
+    format!("  {}:{}  {}{}", source.address, source.port, kind, version)
+}
+
+fn draw_source_menu(
+    dst: &mut [u32],
+    width: usize,
+    height: usize,
+    sources: &[Announcement],
+    selected: usize,
+    layout: &MenuLayout,
+) {
+    let scale = layout.scale.max(1);
+    let padding = 10 * scale;
+    let line_height = (hud::font::GLYPH_HEIGHT + 2) * scale;
+
+    // The menu needs to be readable over bright video, so use an opaque
+    // background rather than the translucent HUD panels.
+    fill_rect(
+        dst,
+        width,
+        height,
+        layout.x,
+        layout.y,
+        layout.width,
+        layout.height,
+        0x0008_0b10,
+    );
+
+    hud::draw_text(
+        dst,
+        width,
+        height,
+        layout.x + padding,
+        layout.y + padding,
+        scale,
+        &layout.title,
+        hud::WHITE,
+    );
+
+    if sources.is_empty() {
+        hud::draw_text(
+            dst,
+            width,
+            height,
+            layout.x + padding,
+            layout.y + padding + line_height * 2,
+            scale,
+            "no sources discovered yet",
+            hud::GREY,
+        );
+    } else {
+        for row in &layout.rows {
+            let Some(source) = sources.get(row.index) else {
+                continue;
+            };
+            let is_selected = row.index == selected;
+            if is_selected {
+                fill_rect(
+                    dst,
+                    width,
+                    height,
+                    row.x,
+                    row.y,
+                    row.width,
+                    row.height,
+                    0x0020_3a4a,
+                );
+            }
+
+            let marker = if is_selected { '>' } else { ' ' };
+            let name = format!("{} {}", marker, source.name);
+            hud::draw_text(
+                dst,
+                width,
+                height,
+                row.x + padding / 2,
+                row.y + scale * 2,
+                scale,
+                &name,
+                if is_selected { hud::GREEN } else { hud::WHITE },
+            );
+            hud::draw_text(
+                dst,
+                width,
+                height,
+                row.x + padding / 2,
+                row.y + scale * 2 + line_height,
+                scale,
+                &source_info_text(source),
+                hud::GREY,
+            );
+        }
+    }
+
+    hud::draw_text(
+        dst,
+        width,
+        height,
+        layout.x + padding,
+        layout.y + layout.height.saturating_sub(padding + line_height),
+        scale,
+        &layout.footer,
+        hud::GREY,
+    );
+}
+
+fn fill_rect(
+    dst: &mut [u32],
+    dst_width: usize,
+    dst_height: usize,
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+    color: u32,
+) {
+    let x1 = (x + width).min(dst_width);
+    let y1 = (y + height).min(dst_height);
+    for row in y.min(dst_height)..y1 {
+        for pixel in &mut dst[row * dst_width + x.min(dst_width)..row * dst_width + x1] {
+            *pixel = color;
+        }
     }
 }
 
