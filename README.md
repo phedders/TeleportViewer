@@ -180,8 +180,8 @@ blocked, and a deep link is available for scripting:
 
 ```sh
 adb install -r android/build/teleport-viewer-debug.apk
-adb shell am start -a android.intent.action.VIEW \
-  -d 'teleportviewer://watch?host=192.168.1.10&port=9998&name=studio'
+adb shell "am start -a android.intent.action.VIEW \
+  -d 'teleportviewer://watch?host=192.168.1.10&port=9998&name=studio'"
 ```
 
 The debug APK is built with `./android/build-apk.sh` (no Gradle required).

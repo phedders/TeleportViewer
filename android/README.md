@@ -74,11 +74,21 @@ git-ignored). Replace it with a release keystore before distributing.
   is needed.
 - **Manual connect**: use the *Manual* button if the network blocks multicast.
 - **Viewer**: back returns to the menu. The screen stays awake while watching.
+- **Connection routing**: the client binds the TCP socket to the Wi-Fi/Ethernet
+  network that owns the destination subnet before falling back to the system
+  default network. This avoids the common Android problem where mobile data
+  remains the default when Wi-Fi has no internet access.
+- **Diagnostics**: failures are shown in the viewer (`Reconnecting: timed out`,
+  `Connection refused`, ...) and logged:
+
+  ```sh
+  adb logcat -s TeleportClient TeleportDiscovery TeleportAudio
+  ```
 - **Deep link**: useful from a browser, QR code or `adb`:
 
   ```sh
-  adb shell am start -a android.intent.action.VIEW \
-    -d 'teleportviewer://watch?host=192.168.1.10&port=9998&name=studio'
+  adb shell "am start -a android.intent.action.VIEW \
+    -d 'teleportviewer://watch?host=192.168.1.10&port=9998&name=studio'"
   ```
 
 ## Emulator testing
@@ -89,8 +99,8 @@ connection or a deep link with `10.0.2.2` (the emulator's alias for the host):
 
 ```sh
 python3 tools/fake_sender.py --port 9998
-adb shell am start -a android.intent.action.VIEW \
-  -d 'teleportviewer://watch?host=10.0.2.2&port=9998&name=emulator'
+adb shell "am start -a android.intent.action.VIEW \
+  -d 'teleportviewer://watch?host=10.0.2.2&port=9998&name=emulator'"
 ```
 
 The Java-side protocol parser and video/audio path have been exercised this way

@@ -63,7 +63,7 @@ public final class ViewerActivity extends Activity implements TeleportClient.Lis
         hideSystemUi();
         status.setText("Connecting to " + host + ":" + port + "...");
 
-        client = new TeleportClient();
+        client = new TeleportClient(getApplicationContext());
         client.start(host, port, this);
     }
 
