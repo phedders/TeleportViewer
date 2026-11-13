@@ -3,6 +3,10 @@
 An Android client for OBS Teleport. It discovers senders on the LAN and shows
 them as a menu; tapping a source opens a full-screen viewer with audio.
 
+| Source menu | Viewer |
+|---|---|
+| ![Android source menu](../docs/android-sources.png) | ![Android viewer](../docs/android-viewer.png) |
+
 ## Features
 
 - Live menu of sources discovered through the same multicast announcements as

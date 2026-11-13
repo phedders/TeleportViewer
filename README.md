@@ -176,6 +176,8 @@ The app in [android/](android/README.md) shows a menu of discovered sources.
 Tap one to watch. A manual host/port dialog covers networks where multicast is
 blocked, and a deep link is available for scripting:
 
+![Android source menu](docs/android-sources.png)
+
 ```sh
 adb install -r android/build/teleport-viewer-debug.apk
 adb shell am start -a android.intent.action.VIEW \
