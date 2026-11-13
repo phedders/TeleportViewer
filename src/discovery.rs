@@ -14,6 +14,10 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -177,7 +181,156 @@ pub fn discover_for(duration: Duration) -> Result<Vec<Announcement>> {
         }
     }
 
-    Ok(found.into_values().collect())
+    let subnets = local_subnets();
+    Ok(dedupe_sources(found.into_values().collect(), &subnets))
+}
+
+fn local_subnets() -> Vec<(u32, u32)> {
+    if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|iface| match iface.addr {
+            if_addrs::IfAddr::V4(v4) => {
+                let mask = u32::from(v4.netmask);
+                Some((u32::from(v4.ip) & mask, mask))
+            }
+            if_addrs::IfAddr::V6(_) => None,
+        })
+        .collect()
+}
+
+fn in_local_subnet(address: Ipv4Addr, subnets: &[(u32, u32)]) -> bool {
+    let address = u32::from(address);
+    subnets
+        .iter()
+        .any(|(network, mask)| address & mask == *network)
+}
+
+/// OBS Teleport announces once per network interface. Collapse those duplicate
+/// announcements into one logical source, preferring an address on a directly
+/// connected subnet (the one a local client can actually reach).
+fn dedupe_sources(sources: Vec<Announcement>, subnets: &[(u32, u32)]) -> Vec<Announcement> {
+    let mut groups: BTreeMap<(String, u16), Vec<Announcement>> = BTreeMap::new();
+    for source in sources {
+        groups
+            .entry((source.name.to_lowercase(), source.port))
+            .or_default()
+            .push(source);
+    }
+
+    let mut result: Vec<Announcement> = groups
+        .into_values()
+        .filter_map(|mut candidates| {
+            candidates.sort_by_key(|source| {
+                (
+                    if in_local_subnet(source.address, subnets) {
+                        0
+                    } else {
+                        1
+                    },
+                    u32::from(source.address),
+                )
+            });
+            candidates.into_iter().next()
+        })
+        .collect();
+
+    result.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.address.cmp(&b.address))
+            .then_with(|| a.port.cmp(&b.port))
+    });
+    result
+}
+
+/// Background discovery used by the windowed viewer.
+///
+/// Sends a fresh, sorted source list about twice per second. Sources expire
+/// after five seconds without an announcement. Dropping the handle stops it.
+pub struct DiscoveryHandle {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for DiscoveryHandle {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+const LIVE_EXPIRY: Duration = Duration::from_secs(5);
+const PUBLISH_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Start a discovery thread that publishes source updates on `tx`.
+pub fn spawn(tx: Sender<Vec<Announcement>>) -> Result<DiscoveryHandle> {
+    let socket = bind_socket()?;
+    socket
+        .set_read_timeout(Some(Duration::from_millis(250)))
+        .ok();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let thread = {
+        let stop = Arc::clone(&stop);
+        thread::Builder::new()
+            .name("teleport-discovery".into())
+            .spawn(move || discovery_loop(socket, tx, stop))
+            .context("spawning discovery thread")?
+    };
+
+    Ok(DiscoveryHandle {
+        stop,
+        thread: Some(thread),
+    })
+}
+
+fn discovery_loop(socket: UdpSocket, tx: Sender<Vec<Announcement>>, stop: Arc<AtomicBool>) {
+    let mut found: BTreeMap<(String, Ipv4Addr, u16), Announcement> = BTreeMap::new();
+    let mut buf = [0u8; 2048];
+    let mut last_publish = Instant::now() - PUBLISH_INTERVAL;
+    let subnets = local_subnets();
+
+    while !stop.load(Ordering::Relaxed) {
+        match socket.recv_from(&mut buf) {
+            Ok((len, src)) => {
+                let IpAddr::V4(address) = src.ip() else {
+                    continue;
+                };
+                let Some(announcement) = parse_announcement(&buf[..len], address) else {
+                    continue;
+                };
+                found.insert(
+                    (
+                        announcement.name.to_lowercase(),
+                        announcement.address,
+                        announcement.port,
+                    ),
+                    announcement,
+                );
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) => {}
+            Err(e) => log::debug!("discovery receive error: {e}"),
+        }
+
+        let now = Instant::now();
+        found.retain(|_, announcement| now.duration_since(announcement.last_seen) <= LIVE_EXPIRY);
+
+        if last_publish.elapsed() >= PUBLISH_INTERVAL {
+            last_publish = now;
+            let sources = dedupe_sources(found.values().cloned().collect(), &subnets);
+            if tx.send(sources).is_err() {
+                break;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -204,5 +357,34 @@ mod tests {
     #[test]
     fn rejects_garbage() {
         assert!(parse_announcement(b"not json", Ipv4Addr::LOCALHOST).is_none());
+    }
+
+    fn source(name: &str, address: Ipv4Addr, port: u16) -> Announcement {
+        Announcement {
+            name: name.to_string(),
+            address,
+            port,
+            audio_and_video: true,
+            version: "test".to_string(),
+            last_seen: Instant::now(),
+        }
+    }
+
+    #[test]
+    fn dedupes_interfaces_and_prefers_local_subnet() {
+        let local = vec![(
+            u32::from(Ipv4Addr::new(192, 168, 1, 0)),
+            u32::from(Ipv4Addr::new(255, 255, 255, 0)),
+        )];
+        let sources = vec![
+            source("studio", Ipv4Addr::new(10, 0, 0, 5), 9998),
+            source("studio", Ipv4Addr::new(192, 168, 1, 20), 9998),
+            source("other", Ipv4Addr::new(172, 16, 0, 2), 9998),
+        ];
+
+        let deduped = dedupe_sources(sources, &local);
+        assert_eq!(deduped.len(), 2);
+        let studio = deduped.iter().find(|s| s.name == "studio").unwrap();
+        assert_eq!(studio.address, Ipv4Addr::new(192, 168, 1, 20));
     }
 }

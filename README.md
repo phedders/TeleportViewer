@@ -6,9 +6,9 @@ watch a Teleport source **without installing OBS on the viewing machine**.
 
 Three clients are included:
 
-1. **Native window** — winit + softbuffer, with audio playback. Runs natively on
-   **Wayland** and **X11** (the backend is selected at runtime) and falls back
-   gracefully to video-only if no audio device exists.
+1. **Native window** — winit + softbuffer, with audio playback and a HUD.
+   Runs natively on **Wayland** and **X11** (the backend is selected at runtime),
+   discovers sources live and lets you switch with `1`-`9` or `Tab`.
 2. **Browser client** — an optional built-in MJPEG HTTP server. It needs no
    display server at all and is ideal for headless boxes, SSH sessions or
    showing the feed to several people at once.
@@ -32,6 +32,8 @@ $ teleport-viewer --http 0.0.0.0:8080
 # open http://<this-host>:8080/ in any browser
 ```
 
+![Linux client with HUD](docs/linux-hud.png)
+
 ## Features
 
 - Multicast discovery using the same `239.255.255.250:9999` announcements as
@@ -39,7 +41,11 @@ $ teleport-viewer --http 0.0.0.0:8080
   matters because OBS Teleport uses a random port by default).
 - Direct connection with `--connect host:port`.
 - Native window on Wayland or X11, resizable, aspect-ratio preserving,
-  letterboxed. `Esc` / `Q` quits.
+  letterboxed.
+- HUD overlay with source, protocol/version, resolution, JPEG frame rate,
+  packet/drop/byte counters and audio format. Toggle with `H`.
+- Live source list from multicast discovery; select sources with `1`-`9`,
+  `Tab` / `Shift+Tab` or the arrow keys without leaving the viewer.
 - Audio playback through the default device: all libobs sample formats
   (u8/s16/s32/float, interleaved or planar), channel mapping and linear
   resampling to the device rate.
@@ -170,6 +176,23 @@ teleport-viewer --http 0.0.0.0:8080
 teleport-viewer --no-audio --connect 192.168.1.10:9998
 ```
 
+### Window controls
+
+| Key | Action |
+|-----|--------|
+| `1`-`9` | Connect to the nth source in the discovered list |
+| `Tab` / `Shift+Tab` | Next / previous source |
+| `Right` / `Left`, `PageDown` / `PageUp`, `]` / `[` | Cycle sources |
+| `F` or `F11` | Toggle fullscreen |
+| `H` | Show/hide the HUD |
+| `I` | Log the current stream summary |
+| `Esc` | Leave fullscreen, or quit |
+| `Q` | Quit |
+
+The HUD lists up to nine discovered sources, shows `>` on the selected one and
+displays the protocol version, resolution, JPEG frame rate, dropped/packet
+counters, received bytes and audio rate/channels/format.
+
 ### Setting up the sender
 
 In OBS: `Tools -> Teleport`, enable **Teleport Enabled**, and optionally set a
@@ -266,7 +289,9 @@ end-to-end.
 | `src/transport.rs` | TCP receiver thread, bounded channel, reconnect loop        |
 | `src/decode.rs`    | JPEG decode into `0x00RRGGBB` framebuffer                   |
 | `src/audio.rs`     | PCM conversion, channel map, resampling, cpal playback      |
-| `src/window.rs`    | winit event loop, softbuffer surface, scaling/presentation  |
+| `src/window.rs`    | winit event loop, softbuffer surface, HUD and scaling        |
+| `src/hud.rs`       | Bitmap-font overlay and HUD panels                          |
+| `src/hud/font.rs`  | 5x7 ASCII font used by the HUD                              |
 | `src/http.rs`      | Standalone MJPEG HTTP server                                |
 | `src/main.rs`      | CLI, stream discovery/selection, mode dispatch              |
 | `android/`         | Android discovery menu and viewer                           |

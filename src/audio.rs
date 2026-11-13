@@ -104,6 +104,12 @@ impl AudioPlayer {
 
         Ok(())
     }
+
+    /// Drop any queued audio, for example when switching sources.
+    pub fn flush(&self) {
+        let mut ring = self.ring.lock().unwrap_or_else(|e| e.into_inner());
+        ring.clear();
+    }
 }
 
 fn build_stream(

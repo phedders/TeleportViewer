@@ -65,7 +65,7 @@ fn receives_jpeg_and_wave_packets() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let (tx, rx) = sync_channel(64);
-    spawn_reader(addr, "test-sender".into(), tx);
+    let _reader = spawn_reader(addr, "test-sender".into(), tx);
 
     let (mut conn, _) = listener.accept().unwrap();
     let jpeg = encode_jpeg(16, 8);

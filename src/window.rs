@@ -4,6 +4,9 @@
 //! automatically at runtime) and softbuffer for a simple CPU framebuffer.
 //! Frames are scaled with nearest-neighbour into the window, preserving the
 //! aspect ratio with black bars.
+//!
+//! The HUD can switch between discovered sources with 1-9 or Tab and shows
+//! the protocol, video/audio format, frame rate and receiver counters.
 
 use std::net::SocketAddr;
 use std::num::NonZeroU32;
@@ -14,23 +17,34 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, Context, Result};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
-use winit::event::{ElementState, WindowEvent};
+use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{Key, NamedKey};
-use winit::window::{Window, WindowId};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::window::{Fullscreen, Window, WindowId};
 
 use crate::audio::AudioPlayer;
 use crate::decode::decode_jpeg;
-use crate::protocol::{Body, Packet};
-use crate::transport::{spawn_reader, Event};
+use crate::discovery::{self, Announcement, DiscoveryHandle};
+use crate::hud;
+use crate::protocol::{AudioFormat, Body, Packet};
+use crate::transport::{spawn_reader, Event, ReaderHandle, StatsSnapshot};
 
 type WindowHandle = Arc<Window>;
 type Surface = softbuffer::Surface<WindowHandle, WindowHandle>;
 
 /// Open the native viewer and run until the window is closed.
 pub fn run_viewer(name: String, addr: SocketAddr, enable_audio: bool) -> Result<()> {
-    let (tx, rx) = mpsc::sync_channel(256);
-    spawn_reader(addr, name.clone(), tx);
+    let (tx, rx) = mpsc::sync_channel(512);
+    let reader = spawn_reader(addr, name.clone(), tx.clone());
+
+    let (discovery_tx, discovery_rx) = mpsc::channel();
+    let discovery = match discovery::spawn(discovery_tx) {
+        Ok(handle) => Some(handle),
+        Err(err) => {
+            log::warn!("live source discovery unavailable: {err:#}");
+            None
+        }
+    };
 
     let audio = if enable_audio {
         match AudioPlayer::new() {
@@ -46,7 +60,17 @@ pub fn run_viewer(name: String, addr: SocketAddr, enable_audio: bool) -> Result<
 
     let event_loop =
         EventLoop::new().context("creating window event loop (is Wayland or X11 available?)")?;
-    let mut app = App::new(rx, audio, name);
+    let mut app = App::new(
+        tx,
+        rx,
+        discovery_rx,
+        discovery,
+        reader,
+        audio,
+        enable_audio,
+        name,
+        addr,
+    );
     event_loop
         .run_app(&mut app)
         .context("running the window event loop")?;
@@ -58,10 +82,25 @@ pub fn run_viewer(name: String, addr: SocketAddr, enable_audio: bool) -> Result<
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+struct AudioInfo {
+    rate: u32,
+    channels: usize,
+    format: AudioFormat,
+}
+
 struct App {
+    tx: mpsc::SyncSender<Event>,
     rx: Receiver<Event>,
+    discovery_rx: Receiver<Vec<Announcement>>,
+    _discovery: Option<DiscoveryHandle>,
+    reader: Option<ReaderHandle>,
     audio: Option<AudioPlayer>,
+    audio_enabled: bool,
+
     name: String,
+    addr: SocketAddr,
+    sources: Vec<Announcement>,
 
     window: Option<WindowHandle>,
     surface: Option<Surface>,
@@ -76,21 +115,48 @@ struct App {
     need_first_size: bool,
 
     connected: bool,
+    status: Option<String>,
     frames: u64,
     fps: f32,
     fps_started: Instant,
+    last_frame_at: Option<Instant>,
     last_title: Instant,
     last_decode_error: Option<Instant>,
+    dropped_frames: u64,
+    stats: StatsSnapshot,
+    audio_info: Option<AudioInfo>,
+
+    hud_visible: bool,
+    fullscreen: bool,
+    modifiers: ModifiersState,
 
     fatal: Option<anyhow::Error>,
 }
 
 impl App {
-    fn new(rx: Receiver<Event>, audio: Option<AudioPlayer>, name: String) -> Self {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        tx: mpsc::SyncSender<Event>,
+        rx: Receiver<Event>,
+        discovery_rx: Receiver<Vec<Announcement>>,
+        discovery: Option<DiscoveryHandle>,
+        reader: ReaderHandle,
+        audio: Option<AudioPlayer>,
+        audio_enabled: bool,
+        name: String,
+        addr: SocketAddr,
+    ) -> Self {
         Self {
+            tx,
             rx,
+            discovery_rx,
+            _discovery: discovery,
+            reader: Some(reader),
             audio,
+            audio_enabled,
             name,
+            addr,
+            sources: Vec::new(),
             window: None,
             surface: None,
             _context: None,
@@ -101,11 +167,19 @@ impl App {
             dirty: false,
             need_first_size: true,
             connected: false,
+            status: Some(format!("connecting to {addr}")),
             frames: 0,
             fps: 0.0,
             fps_started: Instant::now(),
+            last_frame_at: None,
             last_title: Instant::now() - Duration::from_secs(1),
             last_decode_error: None,
+            dropped_frames: 0,
+            stats: StatsSnapshot::default(),
+            audio_info: None,
+            hud_visible: true,
+            fullscreen: false,
+            modifiers: ModifiersState::empty(),
             fatal: None,
         }
     }
@@ -118,6 +192,7 @@ impl App {
         let attributes = Window::default_attributes()
             .with_title(format!("Teleport Viewer — {}", self.name))
             .with_inner_size(LogicalSize::new(1280.0, 720.0))
+            .with_min_inner_size(LogicalSize::new(640.0, 360.0))
             .with_resizable(true);
 
         let window = Arc::new(
@@ -130,10 +205,12 @@ impl App {
         let surface = softbuffer::Surface::new(&context, window.clone())
             .map_err(|e| anyhow!("could not create the window surface: {e:?}"))?;
 
+        window.request_redraw();
         log::info!("window created; waiting for a video frame");
         self.window = Some(window);
         self.surface = Some(surface);
         self._context = Some(context);
+        self.dirty = true;
         Ok(())
     }
 
@@ -141,14 +218,18 @@ impl App {
         match event {
             Event::Connected => {
                 self.connected = true;
+                self.status = None;
                 self.last_title = Instant::now() - Duration::from_secs(1);
+                self.dirty = true;
             }
             Event::Disconnected { reason } => {
                 if self.connected {
                     log::warn!("disconnected: {reason}");
                 }
                 self.connected = false;
+                self.status = Some(reason);
                 self.last_title = Instant::now() - Duration::from_secs(1);
+                self.dirty = true;
             }
             Event::Packet(packet) => self.handle_packet(packet),
         }
@@ -159,9 +240,17 @@ impl App {
             Body::Jpeg { data, .. } => {
                 // Keep only the newest frame, so a slow decoder drops frames
                 // instead of accumulating latency.
+                if self.pending_jpeg.is_some() {
+                    self.dropped_frames += 1;
+                }
                 self.pending_jpeg = Some(data);
             }
             Body::Wave { wave_header, data } => {
+                self.audio_info = Some(AudioInfo {
+                    rate: wave_header.sample_rate(),
+                    channels: wave_header.channels(),
+                    format: wave_header.audio_format().unwrap_or(AudioFormat::Unknown),
+                });
                 if let Some(audio) = &mut self.audio {
                     if let Err(err) = audio.push_packet(&wave_header, &data) {
                         log::debug!("dropping audio packet: {err:#}");
@@ -198,6 +287,7 @@ impl App {
         self.width = frame.width;
         self.height = frame.height;
         self.buffer = frame.pixels;
+        self.last_frame_at = Some(Instant::now());
         self.dirty = true;
 
         self.frames += 1;
@@ -209,6 +299,85 @@ impl App {
         }
 
         Ok(())
+    }
+
+    fn poll_discovery(&mut self) {
+        let mut changed = false;
+        while let Ok(list) = self.discovery_rx.try_recv() {
+            self.sources = list;
+            changed = true;
+        }
+        if changed {
+            self.dirty = true;
+        }
+    }
+
+    fn current_source_index(&self) -> Option<usize> {
+        self.sources
+            .iter()
+            .position(|source| source.name == self.name && source.stream_addr() == self.addr)
+            .or_else(|| {
+                self.sources
+                    .iter()
+                    .position(|source| source.stream_addr() == self.addr)
+            })
+    }
+
+    fn cycle_source(&mut self, delta: isize) {
+        if self.sources.is_empty() {
+            log::info!("no Teleport sources discovered yet");
+            return;
+        }
+
+        let current = self.current_source_index().unwrap_or(0) as isize;
+        let count = self.sources.len() as isize;
+        let next = ((current + delta) % count + count) % count;
+        let source = self.sources[next as usize].clone();
+        let addr = source.stream_addr();
+        self.connect(source.name, addr);
+    }
+
+    fn select_source(&mut self, index: usize) {
+        if let Some(source) = self.sources.get(index).cloned() {
+            let addr = source.stream_addr();
+            self.connect(source.name, addr);
+        } else {
+            log::info!("no discovered source at position {}", index + 1);
+        }
+    }
+
+    fn connect(&mut self, name: String, addr: SocketAddr) {
+        self.reader = None;
+        while self.rx.try_recv().is_ok() {}
+
+        if let Some(audio) = &self.audio {
+            audio.flush();
+        }
+
+        self.name = name;
+        self.addr = addr;
+        self.connected = false;
+        self.status = Some(format!("connecting to {addr}"));
+        self.pending_jpeg = None;
+        self.width = 0;
+        self.height = 0;
+        self.buffer.clear();
+        self.last_frame_at = None;
+        self.audio_info = None;
+        self.dropped_frames = 0;
+        self.stats = StatsSnapshot::default();
+        self.frames = 0;
+        self.fps = 0.0;
+        self.fps_started = Instant::now();
+        self.last_title = Instant::now() - Duration::from_secs(1);
+        self.dirty = true;
+
+        log::info!("switching to {} at {addr}", self.name);
+        self.reader = Some(spawn_reader(addr, self.name.clone(), self.tx.clone()));
+
+        if let Some(window) = &self.window {
+            window.set_title(&self.title());
+        }
     }
 
     fn size_window_to_video(&mut self, event_loop: &ActiveEventLoop) {
@@ -243,7 +412,7 @@ impl App {
     }
 
     fn draw(&mut self) -> Result<()> {
-        let (Some(window), Some(surface)) = (self.window.as_ref(), self.surface.as_mut()) else {
+        let Some(window) = self.window.clone() else {
             return Ok(());
         };
 
@@ -255,6 +424,11 @@ impl App {
             return Ok(());
         };
 
+        let overlay = self.build_overlay(width.get() as usize, height.get() as usize);
+
+        let Some(surface) = self.surface.as_mut() else {
+            return Ok(());
+        };
         surface
             .resize(width, height)
             .map_err(|e| anyhow!("resizing the window surface: {e:?}"))?;
@@ -275,9 +449,147 @@ impl App {
             );
         }
 
+        if self.hud_visible {
+            draw_overlay(
+                &mut destination,
+                width.get() as usize,
+                height.get() as usize,
+                &overlay,
+            );
+        }
+
         destination
             .present()
             .map_err(|e| anyhow!("presenting the window buffer: {e:?}"))
+    }
+
+    fn build_overlay(&self, width: usize, height: usize) -> Overlay {
+        let scale = if width >= 1400 && height >= 800 {
+            3
+        } else if width >= 760 && height >= 430 {
+            2
+        } else {
+            1
+        };
+
+        let source_name = if self.name.is_empty() {
+            "Teleport Viewer".to_string()
+        } else {
+            self.name.clone()
+        };
+
+        let detail = if self.width > 0 {
+            format!("{}x{}  JPEG  {:.1} fps", self.width, self.height, self.fps)
+        } else if self.connected {
+            "connected, waiting for video".to_string()
+        } else {
+            "no video yet".to_string()
+        };
+
+        let recent_frame = self
+            .last_frame_at
+            .map(|instant| instant.elapsed() < Duration::from_secs(3))
+            .unwrap_or(false);
+
+        let (state, state_color) = if self.connected && recent_frame {
+            ("LIVE".to_string(), hud::GREEN)
+        } else if self.connected {
+            ("WAITING FOR VIDEO".to_string(), hud::AMBER)
+        } else if self.status.is_some() {
+            ("RECONNECTING".to_string(), hud::AMBER)
+        } else {
+            ("DISCONNECTED".to_string(), hud::AMBER)
+        };
+
+        let selected_version = self
+            .sources
+            .iter()
+            .find(|source| source.stream_addr() == self.addr && source.name == self.name)
+            .map(|source| source.version.clone())
+            .filter(|version| !version.is_empty());
+        let protocol = match selected_version {
+            Some(version) => format!("OBS Teleport  v{version}  JPEG + PCM"),
+            None => "OBS Teleport  JPEG + PCM".to_string(),
+        };
+
+        let dropped = self.dropped_frames + self.stats.dropped;
+        let stats = format!(
+            "{:.1} fps  drop {}  pkt {}  {:.1} MB",
+            self.fps,
+            dropped,
+            self.stats.packets,
+            self.stats.bytes as f64 / 1_000_000.0
+        );
+
+        let audio = if !self.audio_enabled {
+            "audio: off".to_string()
+        } else if let Some(info) = self.audio_info {
+            format!(
+                "audio {} Hz  {} ch  {}",
+                info.rate,
+                info.channels,
+                audio_format_name(info.format)
+            )
+        } else {
+            "audio: waiting".to_string()
+        };
+
+        let mut source_lines = Vec::new();
+        for (index, source) in self.sources.iter().take(9).enumerate() {
+            let selected = source.stream_addr() == self.addr && source.name == self.name;
+            let marker = if selected { '>' } else { ' ' };
+            let text = format!(
+                "{}{} {}  {}:{}",
+                index + 1,
+                marker,
+                source.name,
+                source.address,
+                source.port
+            );
+            source_lines.push((text, if selected { hud::GREEN } else { hud::WHITE }));
+        }
+        if self.sources.len() > 9 {
+            source_lines.push((format!("   +{} more", self.sources.len() - 9), hud::GREY));
+        }
+
+        let center = if let Some(status) = &self.status {
+            Some((status.clone(), hud::AMBER))
+        } else if self.last_frame_at.is_none() {
+            Some((
+                if self.connected {
+                    "WAITING FOR VIDEO".to_string()
+                } else {
+                    "CONNECTING...".to_string()
+                },
+                hud::WHITE,
+            ))
+        } else if self
+            .last_frame_at
+            .map(|instant| instant.elapsed() > Duration::from_secs(5))
+            .unwrap_or(false)
+        {
+            Some(("SIGNAL LOST".to_string(), hud::RED))
+        } else {
+            None
+        };
+
+        Overlay {
+            source: source_name,
+            detail,
+            state,
+            state_color,
+            protocol,
+            stats,
+            audio,
+            source_lines,
+            center,
+            scale,
+            help: if width < 700 {
+                "1-9 src  Tab  F  H  Esc".to_string()
+            } else {
+                "1-9 source   Tab/Shift+Tab next/prev   F fullscreen   H hud   Esc quit".to_string()
+            },
+        }
     }
 
     fn title(&self) -> String {
@@ -286,10 +598,14 @@ impl App {
         } else {
             "reconnecting…"
         };
-        format!(
-            "Teleport Viewer — {} — {}x{} @ {:.1} fps — {state}",
-            self.name, self.width, self.height, self.fps
-        )
+        if self.width > 0 {
+            format!(
+                "Teleport Viewer — {} — {}x{} @ {:.1} fps — {state}",
+                self.name, self.width, self.height, self.fps
+            )
+        } else {
+            format!("Teleport Viewer — {} — {state}", self.name)
+        }
     }
 
     fn fail(&mut self, event_loop: &ActiveEventLoop, err: anyhow::Error) {
@@ -299,7 +615,7 @@ impl App {
     }
 
     fn pump(&mut self, event_loop: &ActiveEventLoop) {
-        for _ in 0..256 {
+        for _ in 0..512 {
             match self.rx.try_recv() {
                 Ok(event) => self.handle_event(event),
                 Err(TryRecvError::Empty) => break,
@@ -308,6 +624,12 @@ impl App {
                     return;
                 }
             }
+        }
+
+        self.poll_discovery();
+
+        if let Some(reader) = &self.reader {
+            self.stats = reader.stats();
         }
 
         if let Err(err) = self.decode_pending() {
@@ -331,8 +653,93 @@ impl App {
             if let Some(window) = &self.window {
                 window.set_title(&self.title());
             }
+            if self.hud_visible {
+                self.dirty = true;
+            }
             self.last_title = Instant::now();
         }
+    }
+
+    fn handle_key(&mut self, event_loop: &ActiveEventLoop, event: &KeyEvent) {
+        if event.state != ElementState::Pressed || event.repeat {
+            return;
+        }
+
+        match &event.logical_key {
+            Key::Named(NamedKey::Escape) => {
+                if self.fullscreen {
+                    self.toggle_fullscreen();
+                } else {
+                    event_loop.exit();
+                }
+            }
+            Key::Named(NamedKey::F11) => self.toggle_fullscreen(),
+            Key::Named(NamedKey::Tab) => {
+                if self.modifiers.shift_key() {
+                    self.cycle_source(-1);
+                } else {
+                    self.cycle_source(1);
+                }
+            }
+            Key::Named(NamedKey::ArrowRight) | Key::Named(NamedKey::PageDown) => {
+                self.cycle_source(1)
+            }
+            Key::Named(NamedKey::ArrowLeft) | Key::Named(NamedKey::PageUp) => self.cycle_source(-1),
+            Key::Character(text) => {
+                let text = text.to_lowercase();
+                match text.as_str() {
+                    "f" => self.toggle_fullscreen(),
+                    "h" => {
+                        self.hud_visible = !self.hud_visible;
+                        self.dirty = true;
+                    }
+                    "q" => event_loop.exit(),
+                    "]" => self.cycle_source(1),
+                    "[" => self.cycle_source(-1),
+                    "i" => {
+                        log::info!(
+                            "{} | {}x{} | fps {:.1} | drop {} | audio {}",
+                            self.name,
+                            self.width,
+                            self.height,
+                            self.fps,
+                            self.dropped_frames + self.stats.dropped,
+                            self.audio_info
+                                .map(|info| format!(
+                                    "{} Hz {} ch {}",
+                                    info.rate,
+                                    info.channels,
+                                    audio_format_name(info.format)
+                                ))
+                                .unwrap_or_else(|| "off".to_string())
+                        );
+                    }
+                    single
+                        if single.len() == 1
+                            && single.as_bytes()[0].is_ascii_digit()
+                            && single.as_bytes()[0] != b'0' =>
+                    {
+                        self.select_source((single.as_bytes()[0] - b'1') as usize);
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn toggle_fullscreen(&mut self) {
+        let Some(window) = &self.window else {
+            return;
+        };
+        if self.fullscreen {
+            window.set_fullscreen(None);
+            self.fullscreen = false;
+        } else {
+            window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+            self.fullscreen = true;
+        }
+        self.dirty = true;
     }
 }
 
@@ -357,19 +764,14 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                if event.state == ElementState::Pressed && !event.repeat {
-                    let quit = matches!(event.logical_key, Key::Named(NamedKey::Escape))
-                        || matches!(
-                            &event.logical_key,
-                            Key::Character(text) if text.eq_ignore_ascii_case("q")
-                        );
-                    if quit {
-                        event_loop.exit();
-                    }
-                }
+                self.handle_key(event_loop, &event);
+            }
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.modifiers = modifiers.state();
             }
             WindowEvent::Resized(size) => {
-                if size.width > 0 && size.height > 0 && self.width > 0 {
+                if size.width > 0 && size.height > 0 {
+                    self.dirty = true;
                     if let Some(window) = &self.window {
                         window.request_redraw();
                     }
@@ -384,6 +786,230 @@ impl ApplicationHandler for App {
         event_loop.set_control_flow(ControlFlow::WaitUntil(
             Instant::now() + Duration::from_millis(10),
         ));
+    }
+}
+
+struct Overlay {
+    source: String,
+    detail: String,
+    state: String,
+    state_color: u32,
+    protocol: String,
+    stats: String,
+    audio: String,
+    source_lines: Vec<(String, u32)>,
+    center: Option<(String, u32)>,
+    help: String,
+    scale: usize,
+}
+
+fn draw_overlay(dst: &mut [u32], width: usize, height: usize, overlay: &Overlay) {
+    let scale = overlay.scale.max(1);
+    let margin = 10 * scale;
+    let padding = 6 * scale;
+    let line_height = (hud::font::GLYPH_HEIGHT + 2) * scale;
+
+    // Top-left information block.
+    let lines = [
+        (overlay.source.as_str(), hud::WHITE),
+        (overlay.detail.as_str(), hud::GREY),
+        (overlay.state.as_str(), overlay.state_color),
+    ];
+    let panel_width = lines
+        .iter()
+        .map(|(text, _)| hud::text_width(text, scale))
+        .max()
+        .unwrap_or(0)
+        + padding * 2;
+    let panel_height = lines.len() * line_height + padding * 2;
+    hud::darken_rect(
+        dst,
+        width,
+        height,
+        margin,
+        margin,
+        panel_width.min(width),
+        panel_height,
+    );
+
+    let mut y = margin + padding;
+    for (text, color) in lines {
+        hud::draw_text(dst, width, height, margin + padding, y, scale, text, color);
+        y += line_height;
+    }
+
+    // Top-right protocol badge.
+    let protocol_width = hud::text_width(&overlay.protocol, scale) + padding * 2;
+    let protocol_x = width.saturating_sub(protocol_width + margin);
+    let protocol_y = if protocol_x >= margin + panel_width + margin / 2 {
+        margin
+    } else {
+        margin + panel_height + margin / 2
+    };
+    if protocol_y + line_height + padding * 2 <= height {
+        hud::darken_rect(
+            dst,
+            width,
+            height,
+            protocol_x,
+            protocol_y,
+            protocol_width.min(width),
+            line_height + padding * 2,
+        );
+        hud::draw_text(
+            dst,
+            width,
+            height,
+            protocol_x + padding,
+            protocol_y + padding,
+            scale,
+            &overlay.protocol,
+            hud::GREY,
+        );
+    }
+
+    // Source selection list, below the protocol badge.
+    if !overlay.source_lines.is_empty() {
+        let source_width = overlay
+            .source_lines
+            .iter()
+            .map(|(text, _)| hud::text_width(text, scale))
+            .max()
+            .unwrap_or(0)
+            + padding * 2;
+        let source_height = overlay.source_lines.len() * line_height + padding * 2;
+        let source_x = width.saturating_sub(source_width + margin);
+        let below_badge = protocol_y + line_height + padding * 2 + margin / 2;
+        let source_y = if below_badge + source_height <= height {
+            below_badge
+        } else {
+            margin + panel_height + margin / 2
+        };
+
+        if source_y + source_height <= height + margin {
+            hud::darken_rect(
+                dst,
+                width,
+                height,
+                source_x,
+                source_y,
+                source_width.min(width),
+                source_height,
+            );
+            let mut line_y = source_y + padding;
+            for (text, color) in &overlay.source_lines {
+                hud::draw_text(
+                    dst,
+                    width,
+                    height,
+                    source_x + padding,
+                    line_y,
+                    scale,
+                    text,
+                    *color,
+                );
+                line_y += line_height;
+            }
+        }
+    }
+
+    // Bottom-left key help.
+    let help_width = hud::text_width(&overlay.help, scale) + padding * 2;
+    let help_height = line_height + padding * 2;
+    let help_y = height.saturating_sub(help_height + margin);
+    hud::darken_rect(
+        dst,
+        width,
+        height,
+        margin,
+        help_y,
+        help_width.min(width),
+        help_height,
+    );
+    hud::draw_text(
+        dst,
+        width,
+        height,
+        margin + padding,
+        help_y + padding,
+        scale,
+        &overlay.help,
+        hud::GREY,
+    );
+
+    // Bottom-right stream stats and audio status.
+    let stats_width = hud::text_width(&overlay.stats, scale)
+        .max(hud::text_width(&overlay.audio, scale))
+        + padding * 2;
+    let stats_height = line_height * 2 + padding * 2;
+    let stats_x = width.saturating_sub(stats_width + margin);
+    let help_right = margin + help_width.min(width);
+    let stats_y = if stats_x >= help_right + margin / 2 {
+        height.saturating_sub(stats_height + margin)
+    } else {
+        help_y.saturating_sub(stats_height + margin / 2)
+    };
+    hud::darken_rect(
+        dst,
+        width,
+        height,
+        stats_x,
+        stats_y,
+        stats_width.min(width),
+        stats_height,
+    );
+    hud::draw_text(
+        dst,
+        width,
+        height,
+        stats_x + padding,
+        stats_y + padding,
+        scale,
+        &overlay.stats,
+        hud::WHITE,
+    );
+    hud::draw_text(
+        dst,
+        width,
+        height,
+        stats_x + padding,
+        stats_y + padding + line_height,
+        scale,
+        &overlay.audio,
+        hud::GREY,
+    );
+
+    // Centre status message.
+    if let Some((text, color)) = &overlay.center {
+        let center_scale = (scale + 1).max(2);
+        let text_width = hud::text_width(text, center_scale);
+        let text_height = hud::text_height(text, center_scale);
+        let x = width.saturating_sub(text_width) / 2;
+        let y = height.saturating_sub(text_height) / 2;
+        hud::darken_rect(
+            dst,
+            width,
+            height,
+            x.saturating_sub(padding * 2),
+            y.saturating_sub(padding * 2),
+            text_width + padding * 4,
+            text_height + padding * 4,
+        );
+        hud::draw_text(dst, width, height, x, y, center_scale, text, *color);
+    }
+}
+
+fn audio_format_name(format: AudioFormat) -> &'static str {
+    match format {
+        AudioFormat::Unknown => "unknown",
+        AudioFormat::U8 => "u8",
+        AudioFormat::U8Planar => "u8 plan",
+        AudioFormat::S16 => "s16",
+        AudioFormat::S16Planar => "s16 plan",
+        AudioFormat::S32 => "s32",
+        AudioFormat::S32Planar => "s32 plan",
+        AudioFormat::F32 => "f32",
+        AudioFormat::F32Planar => "f32 plan",
     }
 }
 
@@ -434,7 +1060,8 @@ fn scale_into(
 
 #[cfg(test)]
 mod tests {
-    use super::scale_into;
+    use super::{audio_format_name, scale_into};
+    use crate::protocol::AudioFormat;
 
     #[test]
     fn keeps_aspect_ratio_and_letterboxes() {
@@ -455,5 +1082,11 @@ mod tests {
         let mut dst = [1u32; 4];
         scale_into(&[], 0, 0, &mut dst, 2, 2);
         assert_eq!(dst, [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn names_audio_formats() {
+        assert_eq!(audio_format_name(AudioFormat::F32), "f32");
+        assert_eq!(audio_format_name(AudioFormat::S16Planar), "s16 plan");
     }
 }

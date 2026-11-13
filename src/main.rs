@@ -88,7 +88,7 @@ fn run(args: Args) -> Result<()> {
     if let Some(http_addr) = &args.http {
         let addr = resolve_addr(http_addr)?;
         let (tx, rx) = mpsc::sync_channel(256);
-        spawn_reader(target.addr, target.name.clone(), tx);
+        let _reader = spawn_reader(target.addr, target.name.clone(), tx);
 
         if !args.no_audio {
             log::info!("audio is not forwarded in HTTP mode");
