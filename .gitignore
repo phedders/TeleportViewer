@@ -1,2 +1,7 @@
 /target
 *.log
+
+# Android build output and the local debug signing key
+/android/build/
+/android/debug.keystore
+/android/.toolchain/

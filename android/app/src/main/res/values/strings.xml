@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Teleport Viewer</string>
+    <string name="sources_title">Teleport sources</string>
+    <string name="viewer_title">Teleport stream</string>
+    <string name="searching">Searching for Teleport sources…</string>
+    <string name="refresh">Refresh</string>
+    <string name="manual_connect">Connect manually</string>
+    <string name="manual_connect_short">Manual</string>
+    <string name="watch">Watch</string>
+    <string name="cancel">Cancel</string>
+    <string name="manual_host_hint">Host or IP address</string>
+    <string name="manual_port_hint">Port</string>
+    <string name="invalid_address">Enter a valid host and port</string>
+    <string name="hint">Tap a source to watch it. Discovery needs multicast on the local network; connect to Wi-Fi if the list stays empty.</string>
+    <string name="viewer_hint">Back returns to the source list</string>
+</resources>

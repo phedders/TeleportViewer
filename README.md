@@ -4,7 +4,7 @@ A standalone viewer for [OBS Teleport](https://github.com/fzwoch/obs-teleport)
 streams. It receives the same JPEG + PCM feed the OBS plugin sends, so you can
 watch a Teleport source **without installing OBS on the viewing machine**.
 
-Two clients are included:
+Three clients are included:
 
 1. **Native window** — winit + softbuffer, with audio playback. Runs natively on
    **Wayland** and **X11** (the backend is selected at runtime) and falls back
@@ -12,6 +12,9 @@ Two clients are included:
 2. **Browser client** — an optional built-in MJPEG HTTP server. It needs no
    display server at all and is ideal for headless boxes, SSH sessions or
    showing the feed to several people at once.
+3. **Android app** — a menu of discovered sources, then a full-screen viewer
+   with audio. See [android/README.md](android/README.md). A debug APK is built
+   by `android/build-apk.sh`.
 
 ```
 $ teleport-viewer --list
@@ -40,6 +43,7 @@ $ teleport-viewer --http 0.0.0.0:8080
   (u8/s16/s32/float, interleaved or planar), channel mapping and linear
   resampling to the device rate.
 - Browser MJPEG mode with `/`, `/stream.mjpg`, `/snapshot.jpg` and `/status`.
+- Android app with a discovery menu, manual connect, deep links and audio.
 - Bounded queues: a slow decoder drops frames instead of increasing latency.
 - Automatic reconnect when the sender disconnects.
 - Logging with `-v` / `-vv`.
@@ -68,6 +72,16 @@ cargo build --release
 ```
 
 The release profile enables thin LTO; build time is mostly winit/softbuffer.
+
+Android:
+
+```sh
+./android/build-apk.sh
+adb install -r android/build/teleport-viewer-debug.apk
+```
+
+The Android build downloads its own JDK/SDK toolchain on first use and does not
+need Gradle or Android Studio. See [android/README.md](android/README.md).
 
 ## Usage
 
@@ -156,6 +170,20 @@ forwarded in browser mode.**
 The server is unauthenticated. Bind to `127.0.0.1` (the default) unless you
 intend to share the feed on a trusted LAN.
 
+## Android client
+
+The app in [android/](android/README.md) shows a menu of discovered sources.
+Tap one to watch. A manual host/port dialog covers networks where multicast is
+blocked, and a deep link is available for scripting:
+
+```sh
+adb install -r android/build/teleport-viewer-debug.apk
+adb shell am start -a android.intent.action.VIEW \
+  -d 'teleportviewer://watch?host=192.168.1.10&port=9998&name=studio'
+```
+
+The debug APK is built with `./android/build-apk.sh` (no Gradle required).
+
 ## Testing without OBS
 
 `tools/fake_sender.py` implements the sender side of the protocol with a color
@@ -186,6 +214,7 @@ end-to-end.
 | `src/window.rs`    | winit event loop, softbuffer surface, scaling/presentation  |
 | `src/http.rs`      | Standalone MJPEG HTTP server                                |
 | `src/main.rs`      | CLI, stream discovery/selection, mode dispatch              |
+| `android/`         | Android discovery menu and viewer                           |
 
 The wire format is documented in [docs/protocol.md](docs/protocol.md).
 
