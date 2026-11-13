@@ -17,10 +17,10 @@
         android:layout_gravity="top"
         android:background="#80000000"
         android:orientation="vertical"
-        android:paddingLeft="18dp"
-        android:paddingTop="10dp"
-        android:paddingRight="18dp"
-        android:paddingBottom="10dp">
+        android:paddingLeft="@dimen/overlay_padding_h"
+        android:paddingTop="@dimen/overlay_padding_v"
+        android:paddingRight="@dimen/overlay_padding_h"
+        android:paddingBottom="@dimen/overlay_padding_v">
 
         <TextView
             android:id="@+id/source"
@@ -29,7 +29,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:textColor="@color/text_primary"
-            android:textSize="16sp"
+            android:textSize="@dimen/viewer_source_size"
             android:textStyle="bold" />
 
         <TextView
@@ -39,7 +39,7 @@
             android:layout_marginTop="2dp"
             android:text="@string/searching"
             android:textColor="@color/accent"
-            android:textSize="13sp" />
+            android:textSize="@dimen/viewer_status_size" />
 
     </LinearLayout>
 
@@ -55,6 +55,6 @@
         android:paddingBottom="4dp"
         android:text="@string/viewer_hint"
         android:textColor="@color/text_secondary"
-        android:textSize="12sp" />
+        android:textSize="@dimen/viewer_hint_size" />
 
 </FrameLayout>

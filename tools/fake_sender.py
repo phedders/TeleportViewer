@@ -31,6 +31,45 @@ MULTICAST = ("239.255.255.250", 9999)
 AUDIO_FORMAT_FLOAT = 7
 
 
+def make_clock_frame(width: int, height: int, index: int) -> bytes:
+    """A frame with the sender's current wall clock, for latency tests."""
+    now = time.time()
+    clock = time.strftime("%H:%M:%S", time.localtime(now))
+    clock += f".{int((now % 1) * 1000):03d}"
+
+    image = Image.new("RGB", (width, height), (16, 18, 26))
+    draw = ImageDraw.Draw(image)
+    large = ImageFont.load_default(size=max(28, height // 8))
+    small = ImageFont.load_default(size=max(14, height // 24))
+
+    draw.text((width * 0.05, height * 0.10), clock, font=large, fill=(255, 255, 255))
+    draw.text(
+        (width * 0.05, height * 0.42),
+        f"frame {index}",
+        font=small,
+        fill=(120, 210, 255),
+    )
+    draw.text(
+        (width * 0.05, height * 0.50),
+        "clock sender - compare with host time",
+        font=small,
+        fill=(150, 160, 175),
+    )
+    draw.rectangle(
+        [width * 0.05, height * 0.62, width * 0.95, height * 0.65],
+        fill=(60, 65, 75),
+    )
+    x = width * 0.05 + (width * 0.90) * ((index % 60) / 60.0)
+    draw.rectangle(
+        [x, height * 0.58, x + width * 0.02, height * 0.70],
+        fill=(76, 194, 255),
+    )
+
+    out = io.BytesIO()
+    image.save(out, format="JPEG", quality=80)
+    return out.getvalue()
+
+
 def make_frames(width: int, height: int, count: int) -> list[bytes]:
     """Pre-render a looping sequence of JPEG frames."""
     frames: list[bytes] = []
@@ -119,15 +158,29 @@ def wave_packet(timestamp_ns: int, phase: float, frames: int = 1024) -> tuple[by
 
 
 class FakeSender:
-    def __init__(self, host: str, port: int, name: str, fps: int, frames: list[bytes]):
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        name: str,
+        fps: int,
+        frames: list[bytes],
+        burst: int = 0,
+        clock: bool = False,
+    ):
         self.host = host
         self.port = port
         self.name = name
         self.fps = fps
         self.frames = frames
+        self.burst = burst
+        self.clock = clock
+        self.width = 0
+        self.height = 0
         self.clients: list[socket.socket] = []
         self.lock = threading.Lock()
         self.running = True
+        self.burst_pending = burst > 0
 
     def serve(self) -> None:
         with socket.create_server((self.host, self.port)) as server:
@@ -145,6 +198,7 @@ class FakeSender:
                 print(f"viewer connected from {address[0]}:{address[1]}", flush=True)
                 with self.lock:
                     self.clients.append(client)
+                    self.burst_pending = self.burst > 0
 
     def announce(self, port: int) -> None:
         payload = json.dumps(
@@ -178,6 +232,11 @@ class FakeSender:
                 self.clients.remove(client)
                 client.close()
 
+    def frame_bytes(self, index: int) -> bytes:
+        if self.clock:
+            return make_clock_frame(self.width, self.height, index)
+        return self.frames[index % len(self.frames)]
+
     def stream(self) -> None:
         start = time.monotonic()
         frame_index = 0
@@ -192,7 +251,24 @@ class FakeSender:
                 time.sleep(deadline - now)
 
             elapsed_ns = int((time.monotonic() - start) * 1e9)
-            self.send(jpeg_packet(elapsed_ns, self.frames[frame_index % len(self.frames)]))
+
+            with self.lock:
+                burst = self.burst if self.burst_pending and self.clients else 0
+                if burst:
+                    self.burst_pending = False
+
+            for i in range(burst):
+                self.send(
+                    jpeg_packet(
+                        elapsed_ns,
+                        self.frame_bytes(frame_index + i),
+                    )
+                )
+            if burst:
+                print(f"sent burst of {burst} frames", flush=True)
+                frame_index += burst
+
+            self.send(jpeg_packet(elapsed_ns, self.frame_bytes(frame_index)))
 
             audio_budget += audio_rate / self.fps
             while audio_budget >= 1.0:
@@ -212,10 +288,25 @@ def main() -> None:
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
     parser.add_argument("--frames", type=int, default=60)
+    parser.add_argument(
+        "--clock",
+        action="store_true",
+        help="draw the sender's wall clock on every frame (latency test)",
+    )
+    parser.add_argument(
+        "--burst",
+        type=int,
+        default=0,
+        help="send this many frames at once when a viewer connects (latency test)",
+    )
     args = parser.parse_args()
 
-    frames = make_frames(args.width, args.height, args.frames)
-    sender = FakeSender(args.host, args.port, args.name, args.fps, frames)
+    frames = [] if args.clock else make_frames(args.width, args.height, args.frames)
+    sender = FakeSender(
+        args.host, args.port, args.name, args.fps, frames, args.burst, args.clock
+    )
+    sender.width = args.width
+    sender.height = args.height
     threading.Thread(target=sender.stream, daemon=True).start()
     sender.serve()
 

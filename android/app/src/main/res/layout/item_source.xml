@@ -4,12 +4,12 @@
     android:layout_height="wrap_content"
     android:background="?android:attr/selectableItemBackground"
     android:gravity="center_vertical"
-    android:minHeight="64dp"
+    android:minHeight="@dimen/row_min_height"
     android:orientation="horizontal"
-    android:paddingLeft="12dp"
-    android:paddingTop="10dp"
-    android:paddingRight="12dp"
-    android:paddingBottom="10dp">
+    android:paddingLeft="@dimen/row_padding_h"
+    android:paddingTop="@dimen/row_padding_v"
+    android:paddingRight="@dimen/row_padding_h"
+    android:paddingBottom="@dimen/row_padding_v">
 
     <LinearLayout
         android:layout_width="0dp"
@@ -24,7 +24,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:textColor="@color/text_primary"
-            android:textSize="18sp"
+            android:textSize="@dimen/row_name_size"
             android:textStyle="bold" />
 
         <TextView
@@ -35,7 +35,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:textColor="@color/text_secondary"
-            android:textSize="13sp" />
+            android:textSize="@dimen/row_detail_size" />
 
     </LinearLayout>
 
@@ -45,6 +45,6 @@
         android:layout_marginLeft="12dp"
         android:text="›"
         android:textColor="@color/accent"
-        android:textSize="28sp" />
+        android:textSize="@dimen/arrow_size" />
 
 </LinearLayout>

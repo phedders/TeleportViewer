@@ -114,8 +114,11 @@ mkdir -p "$BUILD/gen" "$BUILD/classes" "$BUILD/dex"
 
 echo "Compiling resources..."
 "$AAPT2" compile --dir "$APP/res" -o "$BUILD/resources.zip"
+
+# Generate R.java from the phone manifest. Both variants share the same
+# resources and package, so one R.java is enough.
 "$AAPT2" link \
-    -o "$BUILD/app-unsigned.apk" \
+    -o "$BUILD/phone-unsigned.apk" \
     -I "$ANDROID_JAR" \
     --manifest "$APP/AndroidManifest.xml" \
     --java "$BUILD/gen" \
@@ -133,12 +136,6 @@ mapfile -t CLASSES < <(find "$BUILD/classes" -name '*.class')
 "$D8" --release --min-api 24 --lib "$ANDROID_JAR" \
     --output "$BUILD/dex" "${CLASSES[@]}"
 
-cp "$BUILD/app-unsigned.apk" "$BUILD/app-with-dex.apk"
-zip -q -j "$BUILD/app-with-dex.apk" "$BUILD/dex/classes.dex"
-
-echo "Aligning and signing..."
-"$ZIPALIGN" -f 4 "$BUILD/app-with-dex.apk" "$BUILD/app-aligned.apk"
-
 KEYSTORE="$ROOT/debug.keystore"
 if [[ ! -f "$KEYSTORE" ]]; then
     keytool -genkeypair \
@@ -152,19 +149,46 @@ if [[ ! -f "$KEYSTORE" ]]; then
         >/dev/null 2>&1
 fi
 
-"$APKSIGNER" sign \
-    --ks "$KEYSTORE" \
-    --ks-key-alias androiddebugkey \
-    --ks-pass pass:android \
-    --key-pass pass:android \
-    --out "$BUILD/teleport-viewer-debug.apk" \
-    "$BUILD/app-aligned.apk"
+build_variant() {
+    local manifest="$1"
+    local name="$2"
+    local unsigned="$BUILD/$name-unsigned.apk"
+    local with_dex="$BUILD/$name-with-dex.apk"
+    local aligned="$BUILD/$name-aligned.apk"
+    local output="$BUILD/$name.apk"
 
-"$APKSIGNER" verify "$BUILD/teleport-viewer-debug.apk" >/dev/null
+    echo "Packaging $name..."
+    "$AAPT2" link \
+        -o "$unsigned" \
+        -I "$ANDROID_JAR" \
+        --manifest "$manifest" \
+        "$BUILD/resources.zip"
+
+    cp "$unsigned" "$with_dex"
+    zip -q -j "$with_dex" "$BUILD/dex/classes.dex"
+    "$ZIPALIGN" -f 4 "$with_dex" "$aligned"
+
+    "$APKSIGNER" sign \
+        --ks "$KEYSTORE" \
+        --ks-key-alias androiddebugkey \
+        --ks-pass pass:android \
+        --key-pass pass:android \
+        --out "$output" \
+        "$aligned"
+
+    "$APKSIGNER" verify "$output" >/dev/null
+    echo "  $output"
+    ls -lh "$output" | awk '{print "  " $5}'
+}
+
+build_variant "$APP/AndroidManifest.xml" "teleport-viewer-debug"
+build_variant "$ROOT/app/src/tv/AndroidManifest.xml" "teleport-viewer-tv-debug"
 
 echo
-echo "APK: $BUILD/teleport-viewer-debug.apk"
-ls -lh "$BUILD/teleport-viewer-debug.apk"
+echo "APKs:"
+echo "  $BUILD/teleport-viewer-debug.apk      (phone/tablet)"
+echo "  $BUILD/teleport-viewer-tv-debug.apk   (Android TV)"
 echo
 echo "Install with:"
 echo "  adb install -r $BUILD/teleport-viewer-debug.apk"
+echo "  adb install -r $BUILD/teleport-viewer-tv-debug.apk"

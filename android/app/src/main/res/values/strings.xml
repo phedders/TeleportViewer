@@ -13,5 +13,6 @@
     <string name="manual_port_hint">Port</string>
     <string name="invalid_address">Enter a valid host and port</string>
     <string name="hint">Tap a source to watch it. Discovery needs multicast on the local network; connect to Wi-Fi if the list stays empty.</string>
+    <string name="low_latency">Low latency (drop old frames)</string>
     <string name="viewer_hint">Back returns to the source list</string>
 </resources>

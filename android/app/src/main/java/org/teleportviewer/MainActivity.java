@@ -14,6 +14,7 @@ import android.view.WindowInsets;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -30,8 +31,10 @@ public final class MainActivity extends Activity implements TeleportDiscovery.Li
 
     private TeleportDiscovery discovery;
     private SourceAdapter adapter;
+    private ListView list;
     private TextView status;
     private boolean discoveryError;
+    private boolean sourceFocusApplied;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -40,9 +43,10 @@ public final class MainActivity extends Activity implements TeleportDiscovery.Li
         applyWindowInsets();
 
         status = (TextView) findViewById(R.id.status);
-        ListView list = (ListView) findViewById(R.id.sources);
+        list = (ListView) findViewById(R.id.sources);
         adapter = new SourceAdapter(this, items);
         list.setAdapter(adapter);
+        list.requestFocus();
         list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(
@@ -52,6 +56,11 @@ public final class MainActivity extends Activity implements TeleportDiscovery.Li
                 }
             }
         });
+
+        CheckBox lowLatency = (CheckBox) findViewById(R.id.low_latency);
+        lowLatency.setChecked(Settings.lowLatency(this));
+        lowLatency.setOnCheckedChangeListener(
+                (buttonView, isChecked) -> Settings.setLowLatency(this, isChecked));
 
         Button refresh = (Button) findViewById(R.id.refresh);
         refresh.setOnClickListener(new View.OnClickListener() {
@@ -122,6 +131,16 @@ public final class MainActivity extends Activity implements TeleportDiscovery.Li
         items.clear();
         items.addAll(sources);
         adapter.notifyDataSetChanged();
+
+        if (!sources.isEmpty()) {
+            if (!sourceFocusApplied) {
+                sourceFocusApplied = true;
+                list.requestFocus();
+                list.setSelection(0);
+            } else if (list.hasFocus()) {
+                list.setSelection(0);
+            }
+        }
 
         if (!sources.isEmpty()) {
             status.setText(String.format(

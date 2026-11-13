@@ -1,11 +1,16 @@
 # Teleport Viewer for Android
 
-An Android client for OBS Teleport. It discovers senders on the LAN and shows
-them as a menu; tapping a source opens a full-screen viewer with audio.
+Android clients for OBS Teleport. The same source tree builds a **phone/tablet
+APK** and an **Android TV APK**: both discover senders on the LAN, show them in
+a menu and open a full-screen viewer with audio.
 
-| Source menu | Viewer |
+| Phone source menu | Phone viewer |
 |---|---|
 | ![Android source menu](../docs/android-sources.png) | ![Android viewer](../docs/android-viewer.png) |
+
+| Android TV sources | Android TV launcher |
+|---|---|
+| ![Android TV source menu](../docs/android-tv-sources.png) | ![Android TV launcher banner](../docs/android-tv-launcher.png) |
 
 ## Features
 
@@ -16,9 +21,15 @@ them as a menu; tapping a source opens a full-screen viewer with audio.
   `teleportviewer://watch?host=192.168.1.10&port=9998&name=studio`
 - Full-screen video with aspect-preserving letterboxing.
 - Audio playback for all libobs sample formats via `AudioTrack`.
+- **Low latency mode** (default): decode only the newest frame and drop stale
+  ones. **Full-frame mode**: decode every frame in order, accepting more
+  latency if the device cannot keep up.
+- Dedicated audio and video threads, so slow decoding or a full audio sink
+  never stalls the network reader.
 - Automatic reconnect; taps do not leave the stream stuck.
-- No AndroidX, no Gradle, no third-party runtime dependencies. The APK is
-  around 60 KB.
+- Android TV build with leanback launcher banner, D-pad focus handling and
+  10-foot layouts.
+- No AndroidX, no Gradle, no third-party runtime dependencies.
 
 ## Build
 
@@ -38,19 +49,21 @@ The script downloads its own toolchain on first use:
 Then it compiles resources with `aapt2`, Java with `javac`, dexes with `d8`,
 aligns with `zipalign` and signs with a local debug keystore.
 
-Output:
+Outputs:
 
 ```
-android/build/teleport-viewer-debug.apk
+android/build/teleport-viewer-debug.apk       # phone / tablet
+android/build/teleport-viewer-tv-debug.apk    # Android TV
 ```
 
-Install on a connected device or emulator:
+Install:
 
 ```sh
 adb install -r android/build/teleport-viewer-debug.apk
+adb install -r android/build/teleport-viewer-tv-debug.apk
 ```
 
-The APK is signed with `android/debug.keystore` (generated on first build,
+The APKs are signed with `android/debug.keystore` (generated on first build,
 git-ignored). Replace it with a release keystore before distributing.
 
 ### Toolchain overrides
@@ -76,8 +89,10 @@ git-ignored). Replace it with a release keystore before distributing.
 - **Viewer**: back returns to the menu. The screen stays awake while watching.
 - **Connection routing**: the client binds the TCP socket to the Wi-Fi/Ethernet
   network that owns the destination subnet before falling back to the system
-  default network. This avoids the common Android problem where mobile data
-  remains the default when Wi-Fi has no internet access.
+  default network. If a VPN is active it tries the default route first, so a
+  VPN that provides LAN access keeps working. This avoids the common Android
+  problem where mobile data remains the default when Wi-Fi has no internet
+  access.
 - **Diagnostics**: failures are shown in the viewer (`Reconnecting: timed out`,
   `Connection refused`, ...) and logged:
 
@@ -91,6 +106,56 @@ git-ignored). Replace it with a release keystore before distributing.
     -d 'teleportviewer://watch?host=192.168.1.10&port=9998&name=studio'"
   ```
 
+## Latency vs. full frames
+
+The **Low latency** checkbox is enabled by default. It controls what happens
+when decoding cannot keep up or the network delivers a burst:
+
+| Mode | Behaviour | Use when |
+|------|-----------|----------|
+| Low latency (default) | Newest frame wins; older decoded frames and queued audio are dropped | Monitoring, live camera, remote control |
+| Full frames | Every frame is decoded in order; a bounded queue absorbs jitter | You need every frame and can tolerate growing latency |
+
+Latency is verified with the clock sender:
+
+```sh
+python3 tools/fake_sender.py --clock --port 9998
+```
+
+The frame displays the sender's wall clock; compare it with the host clock.
+The phone client stays within roughly one frame plus the audio buffer in low
+latency mode. The mode is logged on connect:
+
+```sh
+adb logcat -s TeleportClient
+# mode: low latency (drop stale frames)
+# mode: full frames (keep every frame)
+```
+
+## Android TV
+
+The TV build is the same code with a leanback manifest:
+
+- `LEANBACK_LAUNCHER` category and `android.software.leanback` required.
+- TV banner (`android:banner`) shown in the launcher.
+- `screenOrientation="landscape"` for the source menu.
+- Larger `television` dimension overrides for a 10-foot UI.
+- D-pad navigation: up/down selects a source, center opens it, back returns to
+  the menu. Buttons and the low-latency checkbox are reachable with the D-pad.
+- Connect over ADB (enable network debugging on the TV):
+
+  ```sh
+  adb connect <tv-ip>:5555
+  adb install -r android/build/teleport-viewer-tv-debug.apk
+  ```
+
+Deep links work on TV too, which is handy for testing without a remote:
+
+```sh
+adb shell "am start -a android.intent.action.VIEW \
+  -d 'teleportviewer://watch?host=192.168.1.10&port=9998&name=studio'"
+```
+
 ## Emulator testing
 
 The Android emulator NAT does not forward multicast, so the discovery menu will
@@ -103,8 +168,18 @@ adb shell "am start -a android.intent.action.VIEW \
   -d 'teleportviewer://watch?host=10.0.2.2&port=9998&name=emulator'"
 ```
 
-The Java-side protocol parser and video/audio path have been exercised this way
-against the synthetic sender on an Android 15 emulator.
+For TV, use an Android TV system image (`system-images;android-36;android-tv;x86_64`)
+and the `tv_1080p` device profile. Discovery can be tested by injecting an
+announcement from inside the emulator:
+
+```sh
+adb shell "printf '%s' '{\"Name\":\"tv-test\",\"Port\":9998,\"AudioAndVideo\":true,\"Version\":\"tv\"}' \
+  | toybox timeout 1 nc -u -w1 239.255.255.250 9999"
+```
+
+The Java protocol parser, video/audio path, discovery menu and TV D-pad focus
+have been exercised against the synthetic sender on Android 15/17 emulators and
+a physical Android 17 phone.
 
 ## Source layout
 
@@ -113,9 +188,11 @@ against the synthetic sender on an Android 15 emulator.
 | `MainActivity.java` | Discovery menu, manual connect, deep links |
 | `TeleportDiscovery.java` | Multicast socket, JSON announcements, expiry |
 | `ViewerActivity.java` | Full-screen video UI and lifecycle |
-| `TeleportClient.java` | TCP packet reader, JPEG decode, reconnect |
-| `PcmPlayer.java` | PCM conversion and AudioTrack playback |
-| `res/` | Theme, layouts, launcher icons |
+| `TeleportClient.java` | TCP reader, frame dropping/full-frame modes, reconnect |
+| `PcmPlayer.java` | PCM conversion, bounded queue, AudioTrack playback |
+| `Settings.java` | Low-latency preference |
+| `res/` | Phone and `television` layouts, banner, icons |
+| `src/tv/AndroidManifest.xml` | Leanback/TV manifest |
 
 The wire format is the same as the desktop client and is documented in
 [../docs/protocol.md](../docs/protocol.md).
@@ -124,9 +201,11 @@ The wire format is the same as the desktop client and is documented in
 
 - Android's multicast filtering varies by device/network; manual connect is the
   fallback.
+- In full-frame mode, latency can grow without bound if the decoder is slower
+  than the source; the queue itself is capped at 512 frames.
 - Audio and video are not timestamp-synchronized (same as the desktop client).
 - No recording, no background playback (the stream stops when the viewer is
   paused).
 - Portrait/landscape rotation of the menu is supported; the viewer is locked to
   sensor landscape to match typical 16:9 sources.
-- Debug-signed APK only; use your own release key for distribution.
+- Debug-signed APKs only; use your own release key for distribution.

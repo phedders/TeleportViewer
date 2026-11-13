@@ -20,6 +20,8 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * TCP receiver for the OBS Teleport protocol. Runs on its own thread,
@@ -42,14 +44,27 @@ public final class TeleportClient {
 
     private final PcmPlayer audio = new PcmPlayer();
     private final Context context;
+    private final boolean lowLatency;
+    private final Object frameLock = new Object();
+    private final ArrayBlockingQueue<byte[]> fullFrames = new ArrayBlockingQueue<>(512);
+    private final AtomicLong droppedFrames = new AtomicLong();
 
     private volatile boolean running;
+    private volatile boolean decodeRunning;
     private volatile Socket socket;
     private Thread thread;
+    private Thread decodeThread;
+    private byte[] pendingJpeg;
+    private volatile Listener listener;
     private String lastRoute;
 
-    public TeleportClient(Context context) {
+    public TeleportClient(Context context, boolean lowLatency) {
         this.context = context.getApplicationContext();
+        this.lowLatency = lowLatency;
+        audio.setMaxQueueMs(lowLatency ? 300 : 2000);
+        Log.i(TAG, lowLatency
+                ? "mode: low latency (drop stale frames)"
+                : "mode: full frames (keep every frame)");
     }
 
     public void start(final String host, final int port, final Listener listener) {
@@ -57,6 +72,12 @@ public final class TeleportClient {
             return;
         }
         running = true;
+        this.listener = listener;
+
+        decodeRunning = true;
+        decodeThread = new Thread(this::decodeLoop, "teleport-decode");
+        decodeThread.setDaemon(true);
+        decodeThread.start();
 
         thread = new Thread(new Runnable() {
             @Override
@@ -83,6 +104,7 @@ public final class TeleportClient {
         Thread currentThread = thread;
         thread = null;
         if (currentThread != null) {
+            currentThread.interrupt();
             try {
                 currentThread.join(1500);
             } catch (InterruptedException e) {
@@ -90,12 +112,34 @@ public final class TeleportClient {
             }
         }
 
-        audio.release();
+        decodeRunning = false;
+        synchronized (frameLock) {
+            pendingJpeg = null;
+            frameLock.notifyAll();
+        }
+        fullFrames.clear();
+        Thread currentDecodeThread = decodeThread;
+        decodeThread = null;
+        if (currentDecodeThread != null) {
+            currentDecodeThread.interrupt();
+            try {
+                currentDecodeThread.join(500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        listener = null;
+        audio.close();
     }
 
     private void loop(String host, int port, Listener listener) {
         int failures = 0;
-        boolean preferBound = true;
+        boolean preferBound = !hasVpnNetwork();
+
+        if (!preferBound) {
+            Log.i(TAG, "VPN is active; trying the system default route first");
+        }
 
         while (running) {
             Socket connection = new Socket();
@@ -130,14 +174,18 @@ public final class TeleportClient {
                 try {
                     connection.setTcpNoDelay(true);
                     connection.setKeepAlive(true);
+                    connection.setReceiveBufferSize(1024 * 1024);
                 } catch (IOException ignored) {
                     // Not fatal.
                 }
 
                 failures = 0;
-                preferBound = true;
+                // Keep whichever route worked for the next reconnect.
+                preferBound = bound;
+                audio.flush();
+                clearPendingFrame();
                 listener.onStatus("Connected - waiting for video");
-                readStream(connection.getInputStream(), listener);
+                readStream(connection.getInputStream());
             } catch (IOException e) {
                 if (running) {
                     failures++;
@@ -182,8 +230,98 @@ public final class TeleportClient {
                 break;
             }
         }
+    }
 
-        audio.release();
+    private void clearPendingFrame() {
+        synchronized (frameLock) {
+            pendingJpeg = null;
+        }
+        fullFrames.clear();
+    }
+
+    private void submitFrame(byte[] jpeg) {
+        if (lowLatency) {
+            synchronized (frameLock) {
+                if (pendingJpeg != null) {
+                    droppedFrames.incrementAndGet();
+                }
+                pendingJpeg = jpeg;
+                frameLock.notifyAll();
+            }
+            return;
+        }
+
+        try {
+            // Full-frame mode: keep every frame in order, applying backpressure
+            // to the reader if decoding falls behind. Latency can grow here by
+            // design; the trade-off is that no frame is skipped.
+            fullFrames.put(jpeg);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void decodeLoop() {
+        long frames = 0;
+        long lastStats = SystemClock.elapsedRealtime();
+        int width = 0;
+        int height = 0;
+
+        while (decodeRunning) {
+            byte[] jpeg;
+            if (lowLatency) {
+                synchronized (frameLock) {
+                    while (decodeRunning && pendingJpeg == null) {
+                        try {
+                            frameLock.wait();
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            return;
+                        }
+                    }
+                    if (!decodeRunning) {
+                        return;
+                    }
+                    jpeg = pendingJpeg;
+                    pendingJpeg = null;
+                }
+            } else {
+                try {
+                    jpeg = fullFrames.take();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+
+            Bitmap bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+            if (bitmap == null) {
+                continue;
+            }
+
+            Listener current = listener;
+            if (current != null) {
+                width = bitmap.getWidth();
+                height = bitmap.getHeight();
+                frames++;
+                current.onVideo(bitmap);
+
+                long now = SystemClock.elapsedRealtime();
+                long elapsed = now - lastStats;
+                if (elapsed >= 1000) {
+                    int fps = Math.round(frames * 1000f / elapsed);
+                    long dropped = droppedFrames.getAndSet(0);
+                    String status = width + "x" + height + " - " + fps + " fps";
+                    if (dropped > 0) {
+                        Log.i(TAG, "dropped " + dropped + " stale video frame(s)");
+                        status += " (dropped " + dropped + ")";
+                    }
+                    current.onStatus(status);
+                    frames = 0;
+                    lastStats = now;
+                }
+            }
+        }
     }
 
     private void logRoute(Network network, InetAddress destination) {
@@ -212,6 +350,38 @@ public final class TeleportClient {
         }
         lastRoute = description;
         Log.i(TAG, "using local network " + description);
+    }
+
+    private boolean hasVpnNetwork() {
+        ConnectivityManager manager =
+                (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (manager == null) {
+            return false;
+        }
+
+        try {
+            Network active = manager.getActiveNetwork();
+            NetworkCapabilities activeCapabilities =
+                    active == null ? null : manager.getNetworkCapabilities(active);
+            if (activeCapabilities != null
+                    && activeCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                return true;
+            }
+
+            for (Network network : manager.getAllNetworks()) {
+                NetworkCapabilities capabilities = manager.getNetworkCapabilities(network);
+                if (capabilities != null
+                        && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                        && capabilities.hasCapability(
+                                NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                    return true;
+                }
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "could not inspect VPN state: " + e);
+        }
+
+        return false;
     }
 
     private Network findNetworkFor(InetAddress destination) {
@@ -351,19 +521,15 @@ public final class TeleportClient {
         return message;
     }
 
-    private void readStream(InputStream input, Listener listener) throws IOException {
+    private void readStream(InputStream input) throws IOException {
         BufferedInputStream in = new BufferedInputStream(input, READ_BUFFER);
         byte[] header = new byte[16];
         byte[] scratch = new byte[16 * 1024];
 
-        long frames = 0;
-        long lastStats = SystemClock.elapsedRealtime();
-        int width = 0;
-        int height = 0;
-
         while (running && readFullyOrEof(in, header)) {
             String tag = new String(header, 0, 4, StandardCharsets.US_ASCII);
-            // Timestamp at offset 4 is not needed for playback.
+            // Timestamp at offset 4 is not used; the decode path keeps only the
+            // newest frame in low-latency mode.
             int size = int32(header, 12);
             if (size < 0 || size > MAX_PAYLOAD) {
                 throw new IOException("invalid packet size: " + size);
@@ -373,30 +539,14 @@ public final class TeleportClient {
                 readFully(in, new byte[IMAGE_HEADER_LEN]);
                 byte[] jpeg = new byte[size];
                 readFully(in, jpeg);
-
-                Bitmap bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
-                if (bitmap != null) {
-                    width = bitmap.getWidth();
-                    height = bitmap.getHeight();
-                    frames++;
-                    listener.onVideo(bitmap);
-
-                    long now = SystemClock.elapsedRealtime();
-                    long elapsed = now - lastStats;
-                    if (elapsed >= 1000) {
-                        int fps = Math.round(frames * 1000f / elapsed);
-                        listener.onStatus(width + "x" + height + " - " + fps + " fps");
-                        frames = 0;
-                        lastStats = now;
-                    }
-                }
+                submitFrame(jpeg);
             } else if (tag.equals("WAVE")) {
                 byte[] waveHeader = new byte[WAVE_HEADER_LEN];
                 readFully(in, waveHeader);
                 byte[] pcm = new byte[size];
                 readFully(in, pcm);
 
-                audio.write(
+                audio.enqueue(
                         int32(waveHeader, 0),
                         int32(waveHeader, 4),
                         int32(waveHeader, 8),

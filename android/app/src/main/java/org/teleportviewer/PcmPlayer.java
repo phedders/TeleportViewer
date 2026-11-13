@@ -5,34 +5,142 @@ import android.media.AudioFormat;
 import android.media.AudioTrack;
 import android.util.Log;
 
+import java.util.ArrayDeque;
+
 /**
  * Plays the raw PCM carried in Teleport WAVE packets.
  *
- * Handles every libobs sample format, converts to interleaved float and writes
- * to an {@link AudioTrack} in streaming mode. Audio is best effort: a failure
- * disables audio but never stops video.
+ * Packets are queued and written on a dedicated audio thread, so a slow or
+ * full audio sink can never stall the TCP reader. The queue is capped by
+ * duration; old audio is dropped to keep playback close to real time.
  */
 final class PcmPlayer {
     private static final String TAG = "TeleportAudio";
     private static final int MAX_FRAMES = 1 << 20;
 
+    private final ArrayDeque<AudioPacket> queue = new ArrayDeque<>();
+    private final Thread worker;
+
+    private volatile boolean running = true;
+    private long maxQueueMs = 300;
+    private long queuedMs;
     private AudioTrack track;
     private int trackRate = -1;
     private int trackChannels = -1;
     private boolean broken;
 
-    synchronized void write(int format, int sampleRate, int speakers, int frames, byte[] data) {
-        if (broken || !valid(format, sampleRate, speakers, frames, data)) {
+    PcmPlayer() {
+        worker = new Thread(this::playbackLoop, "teleport-audio");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    void setMaxQueueMs(long maxQueueMs) {
+        synchronized (queue) {
+            this.maxQueueMs = maxQueueMs;
+        }
+    }
+
+    /** Queue one WAVE packet. Never blocks. */
+    void enqueue(int format, int sampleRate, int speakers, int frames, byte[] data) {
+        if (!running || broken || !valid(format, sampleRate, speakers, frames, data)) {
             return;
         }
 
-        int channels = speakers == 1 ? 1 : 2;
+        long durationMs = Math.max(1, frames * 1000L / sampleRate);
+        AudioPacket packet =
+                new AudioPacket(format, sampleRate, speakers, frames, data, durationMs);
+
+        synchronized (queue) {
+            if (!running) {
+                return;
+            }
+            while (!queue.isEmpty() && queuedMs + durationMs > maxQueueMs) {
+                queuedMs -= queue.removeFirst().durationMs;
+            }
+            queue.addLast(packet);
+            queuedMs += durationMs;
+            queue.notifyAll();
+        }
+    }
+
+    /** Drop queued audio, for example after reconnecting. */
+    void flush() {
+        synchronized (queue) {
+            queue.clear();
+            queuedMs = 0;
+        }
+    }
+
+    /** Stop the audio thread and release the device. */
+    void close() {
+        running = false;
+        synchronized (queue) {
+            queue.clear();
+            queuedMs = 0;
+            queue.notifyAll();
+        }
+
+        AudioTrack current = track;
+        if (current != null) {
+            try {
+                current.pause();
+            } catch (RuntimeException ignored) {
+                // Already stopped.
+            }
+        }
+
         try {
-            if (track == null || trackRate != sampleRate || trackChannels != channels) {
-                open(sampleRate, channels);
+            worker.join(800);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+
+        releaseTrack();
+    }
+
+    private void playbackLoop() {
+        while (running) {
+            AudioPacket packet;
+            synchronized (queue) {
+                while (running && queue.isEmpty()) {
+                    try {
+                        queue.wait();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+                if (!running) {
+                    return;
+                }
+                packet = queue.removeFirst();
+                queuedMs -= packet.durationMs;
             }
 
-            float[] samples = decode(format, data, speakers, frames, channels);
+            play(packet);
+        }
+    }
+
+    private void play(AudioPacket packet) {
+        if (broken || !running) {
+            return;
+        }
+
+        int channels = packet.speakers == 1 ? 1 : 2;
+        try {
+            if (track == null
+                    || trackRate != packet.sampleRate
+                    || trackChannels != channels) {
+                open(packet.sampleRate, channels);
+            }
+
+            float[] samples = decode(
+                    packet.format,
+                    packet.data,
+                    packet.speakers,
+                    packet.frames,
+                    channels);
             if (samples == null || samples.length == 0) {
                 return;
             }
@@ -43,29 +151,8 @@ final class PcmPlayer {
             }
         } catch (RuntimeException e) {
             broken = true;
-            release();
+            releaseTrack();
             Log.w(TAG, "audio disabled: " + e);
-        }
-    }
-
-    synchronized void release() {
-        AudioTrack current = track;
-        track = null;
-        trackRate = -1;
-        trackChannels = -1;
-        if (current != null) {
-            try {
-                current.pause();
-                current.flush();
-            } catch (RuntimeException ignored) {
-                // Stream may already be stopped.
-            }
-            try {
-                current.stop();
-            } catch (RuntimeException ignored) {
-                // Stream may already be stopped.
-            }
-            current.release();
         }
     }
 
@@ -111,11 +198,32 @@ final class PcmPlayer {
             throw e;
         }
 
-        release();
+        releaseTrack();
         track = next;
         trackRate = sampleRate;
         trackChannels = channels;
         Log.i(TAG, "audio output: " + sampleRate + " Hz, " + channels + " ch");
+    }
+
+    private void releaseTrack() {
+        AudioTrack current = track;
+        track = null;
+        trackRate = -1;
+        trackChannels = -1;
+        if (current != null) {
+            try {
+                current.pause();
+                current.flush();
+            } catch (RuntimeException ignored) {
+                // Stream may already be stopped.
+            }
+            try {
+                current.stop();
+            } catch (RuntimeException ignored) {
+                // Stream may already be stopped.
+            }
+            current.release();
+        }
     }
 
     private static boolean valid(
@@ -208,5 +316,29 @@ final class PcmPlayer {
                 | ((data[offset + 1] & 0xff) << 8)
                 | ((data[offset + 2] & 0xff) << 16)
                 | ((data[offset + 3] & 0xff) << 24);
+    }
+
+    private static final class AudioPacket {
+        final int format;
+        final int sampleRate;
+        final int speakers;
+        final int frames;
+        final byte[] data;
+        final long durationMs;
+
+        AudioPacket(
+                int format,
+                int sampleRate,
+                int speakers,
+                int frames,
+                byte[] data,
+                long durationMs) {
+            this.format = format;
+            this.sampleRate = sampleRate;
+            this.speakers = speakers;
+            this.frames = frames;
+            this.data = data;
+            this.durationMs = durationMs;
+        }
     }
 }

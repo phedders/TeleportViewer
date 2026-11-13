@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="screen_padding">48dp</dimen>
+    <dimen name="title_size">48sp</dimen>
+    <dimen name="status_size">22sp</dimen>
+    <dimen name="hint_size">18sp</dimen>
+    <dimen name="setting_size">22sp</dimen>
+    <dimen name="row_name_size">28sp</dimen>
+    <dimen name="row_detail_size">20sp</dimen>
+    <dimen name="row_min_height">92dp</dimen>
+    <dimen name="row_padding_h">24dp</dimen>
+    <dimen name="row_padding_v">16dp</dimen>
+    <dimen name="arrow_size">40sp</dimen>
+    <dimen name="button_text_size">24sp</dimen>
+    <dimen name="button_min_height">64dp</dimen>
+    <dimen name="viewer_source_size">24sp</dimen>
+    <dimen name="viewer_status_size">20sp</dimen>
+    <dimen name="viewer_hint_size">18sp</dimen>
+    <dimen name="overlay_padding_h">28dp</dimen>
+    <dimen name="overlay_padding_v">16dp</dimen>
+</resources>

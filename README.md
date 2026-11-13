@@ -13,8 +13,9 @@ Three clients are included:
    display server at all and is ideal for headless boxes, SSH sessions or
    showing the feed to several people at once.
 3. **Android app** — a menu of discovered sources, then a full-screen viewer
-   with audio. See [android/README.md](android/README.md). A debug APK is built
-   by `android/build-apk.sh`.
+   with audio. Builds both a phone/tablet APK and an Android TV APK with a
+   leanback launcher banner and D-pad navigation. See
+   [android/README.md](android/README.md).
 
 ```
 $ teleport-viewer --list
@@ -44,6 +45,9 @@ $ teleport-viewer --http 0.0.0.0:8080
   resampling to the device rate.
 - Browser MJPEG mode with `/`, `/stream.mjpg`, `/snapshot.jpg` and `/status`.
 - Android app with a discovery menu, manual connect, deep links and audio.
+- Low-latency frame dropping or full-frame playback, selectable in the
+  Android clients.
+- Android TV build with leanback banner, 10-foot UI and D-pad focus.
 - Bounded queues: a slow decoder drops frames instead of increasing latency.
 - Automatic reconnect when the sender disconnects.
 - Logging with `-v` / `-vv`.
@@ -78,6 +82,7 @@ Android:
 ```sh
 ./android/build-apk.sh
 adb install -r android/build/teleport-viewer-debug.apk
+adb install -r android/build/teleport-viewer-tv-debug.apk
 ```
 
 The Android build downloads its own JDK/SDK toolchain on first use and does not
@@ -174,15 +179,21 @@ intend to share the feed on a trusted LAN.
 
 The app in [android/](android/README.md) shows a menu of discovered sources.
 Tap one to watch. A manual host/port dialog covers networks where multicast is
-blocked, and a deep link is available for scripting:
+blocked, and a deep link is available for scripting. Both a phone APK and an
+Android TV APK are built.
 
 ![Android source menu](docs/android-sources.png)
 
 ```sh
 adb install -r android/build/teleport-viewer-debug.apk
+adb install -r android/build/teleport-viewer-tv-debug.apk
 adb shell "am start -a android.intent.action.VIEW \
   -d 'teleportviewer://watch?host=192.168.1.10&port=9998&name=studio'"
 ```
+
+The Android viewer defaults to **low latency** mode, which drops stale frames to
+keep the picture current. Untick *Low latency* for full-frame playback if you
+prefer to never skip a frame.
 
 The debug APK is built with `./android/build-apk.sh` (no Gradle required).
 

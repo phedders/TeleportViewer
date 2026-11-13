@@ -6,4 +6,5 @@
     <color name="text_secondary">#9aa4b2</color>
     <color name="accent">#4cc2ff</color>
     <color name="divider">#1c2230</color>
+    <color name="source_selected">#2A4A63</color>
 </resources>
