@@ -1,0 +1,77 @@
+.TH TELEPORT-VIEWER 1 "November 2026" "teleport-viewer 0.3.0" "User Commands"
+.SH NAME
+teleport-viewer \- watch OBS Teleport streams on the local network
+.SH SYNOPSIS
+.B teleport-viewer
+[\fIOPTIONS\fR]
+.SH DESCRIPTION
+.B teleport-viewer
+is a standalone receiver for streams produced by the OBS Teleport plugin.
+It discovers senders with the plugin's multicast announcements, connects over
+TCP, decodes the JPEG video frames, plays the PCM audio, and shows the result
+in a native Wayland or X11 window.
+.PP
+It can also serve the stream as MJPEG over HTTP for browser or headless use.
+.PP
+When run without arguments, the viewer searches the local network for
+senders, selects the first stream, and opens a window. Press \fBEsc\fR or
+\fBq\fR to quit the window.
+.SH OPTIONS
+.TP
+.BR \-c ", " \-\-connect " " \fIHOST:PORT\fR
+Connect directly to a sender instead of using discovery.
+.TP
+.BR \-l ", " \-\-list
+List discovered streams and exit.
+.TP
+.B \-\-stream \fINAME\fR
+Only use discovered streams whose name contains \fINAME\fR.
+Case insensitive.
+.TP
+.B \-\-timeout \fISECONDS\fR
+Seconds to wait for discovery announcements. The default is 5.
+.TP
+.B \-\-no\-audio
+Do not open an audio output device.
+.TP
+.B \-\-http \fI[ADDR:PORT]\fR
+Serve the stream as MJPEG over HTTP instead of opening a window.
+The optional listen address defaults to \fB127.0.0.1:8080\fR.
+.TP
+.BR \-v ", " \-\-verbose
+Increase log verbosity. Use twice for trace logging.
+.TP
+.BR \-h ", " \-\-help
+Show usage information.
+.TP
+.BR \-V ", " \-\-version
+Show the program version.
+.SH EXAMPLES
+.TP
+.B teleport-viewer \-\-list
+Show all OBS Teleport senders currently announcing themselves.
+.TP
+.B teleport-viewer \-\-stream studio
+Open the discovered stream whose name contains "studio".
+.TP
+.B teleport-viewer \-\-connect 192.168.1.10:9998
+Connect directly when discovery is not available.
+.TP
+.B teleport-viewer \-\-http 0.0.0.0:8080
+Serve the stream to a browser; the URL is http://host:8080/.
+.SH ENVIRONMENT
+.TP
+.B WAYLAND_DISPLAY
+Used by winit to select the Wayland backend when set.
+.TP
+.B DISPLAY
+Used by winit to select the X11 backend when Wayland is not available.
+.TP
+.B RUST_LOG
+Overrides the log filter; also settable with \-\-verbose.
+.SH FILES
+.TP
+.I /usr/share/doc/teleport-viewer/
+README, protocol documentation and license.
+.SH SEE ALSO
+OBS Teleport: https://github.com/fzwoch/obs-teleport

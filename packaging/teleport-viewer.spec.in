@@ -1,0 +1,52 @@
+%global debug_package %{nil}
+
+Name:           teleport-viewer
+Version:        @VERSION@
+Release:        1%{?dist}
+Summary:        Standalone viewer for OBS Teleport streams
+License:        GPL-2.0-or-later
+BuildArch:      @ARCH@
+Source0:        %{name}-%{version}.tar.gz
+Requires:       glibc >= 2.43
+Requires:       alsa-lib
+Requires:       libgcc
+AutoReqProv:    no
+
+%description
+Teleport Viewer receives the JPEG video and PCM audio produced by the OBS
+Teleport plugin and displays it in a native Wayland or X11 window. It
+discovers senders with the plugin's multicast announcements and can also
+connect directly.
+
+An MJPEG HTTP mode is included for browser viewing and headless machines.
+
+%prep
+%setup -q
+
+%install
+mkdir -p %{buildroot}%{_bindir}
+install -m 0755 teleport-viewer %{buildroot}%{_bindir}/teleport-viewer
+
+install -d %{buildroot}%{_datadir}/applications
+install -m 0644 teleport-viewer.desktop \
+    %{buildroot}%{_datadir}/applications/teleport-viewer.desktop
+
+install -d %{buildroot}%{_datadir}/icons/hicolor/256x256/apps
+install -m 0644 teleport-viewer.png \
+    %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/teleport-viewer.png
+
+install -d %{buildroot}%{_mandir}/man1
+install -m 0644 teleport-viewer.1 \
+    %{buildroot}%{_mandir}/man1/teleport-viewer.1
+
+%files
+%license LICENSE
+%doc README.md docs/protocol.md
+%{_bindir}/teleport-viewer
+%{_datadir}/applications/teleport-viewer.desktop
+%{_datadir}/icons/hicolor/256x256/apps/teleport-viewer.png
+%{_mandir}/man1/teleport-viewer.1*
+
+%changelog
+* Fri Nov 13 2026 Paul Hedderly <paul+github@.mjr.org> - 0.3.0-1
+- Initial package

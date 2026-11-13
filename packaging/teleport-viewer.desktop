@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Teleport Viewer
+GenericName=OBS Teleport Stream Viewer
+Comment=Watch OBS Teleport streams over the local network
+Exec=teleport-viewer
+Terminal=true
+Icon=teleport-viewer
+Categories=AudioVideo;Video;Network;
+Keywords=OBS;Teleport;stream;viewer;NDI;
+StartupNotify=false

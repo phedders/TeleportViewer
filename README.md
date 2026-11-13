@@ -88,6 +88,48 @@ adb install -r android/build/teleport-viewer-tv-debug.apk
 The Android build downloads its own JDK/SDK toolchain on first use and does not
 need Gradle or Android Studio. See [android/README.md](android/README.md).
 
+## Linux packages
+
+`VERSION.txt` is the package version (currently `0.3.0`); `Cargo.toml` must
+match it. The Makefile builds the release binary and native packages:
+
+```sh
+make release        # cargo build --release
+make deb            # Debian/Ubuntu package
+make rpm            # RPM package (rpmbuild)
+make dist           # both
+make apk            # phone + Android TV APKs
+make install        # install to /usr (use DESTDIR for staging)
+```
+
+Artifacts are written to `dist/`:
+
+```
+dist/teleport-viewer_0.3.0-1_amd64.deb
+dist/teleport-viewer-0.3.0-1.x86_64.rpm
+```
+
+Packages install:
+
+```
+/usr/bin/teleport-viewer
+/usr/share/applications/teleport-viewer.desktop
+/usr/share/icons/hicolor/256x256/apps/teleport-viewer.png
+/usr/share/man/man1/teleport-viewer.1
+/usr/share/doc/teleport-viewer/{README.md,protocol.md,LICENSE}
+```
+
+The Debian package depends on `libasound2t64 | libasound2`, `libc6 (>= 2.43)`
+and `libgcc-s1`. The RPM requires `alsa-lib`, `glibc >= 2.43` and `libgcc`.
+The glibc requirement reflects the build host; rebuild the package on an older
+distribution if you need to support an older glibc.
+
+To install without root, stage it:
+
+```sh
+make install DESTDIR="$PWD/stage" PREFIX=/usr
+```
+
 ## Usage
 
 ```
@@ -228,6 +270,9 @@ end-to-end.
 | `src/http.rs`      | Standalone MJPEG HTTP server                                |
 | `src/main.rs`      | CLI, stream discovery/selection, mode dispatch              |
 | `android/`         | Android discovery menu and viewer                           |
+| `packaging/`       | Debian control, RPM spec, desktop file, icon and man page   |
+| `Makefile`         | Release, install, deb, rpm and APK targets                  |
+| `VERSION.txt`      | Package version source used by the Makefile                 |
 
 The wire format is documented in [docs/protocol.md](docs/protocol.md).
 

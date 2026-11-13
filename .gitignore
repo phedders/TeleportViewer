@@ -1,6 +1,10 @@
 /target
 *.log
 
+# Linux packaging output
+/build/
+/dist/
+
 # Android build output and the local debug signing key
 /android/build/
 /android/debug.keystore

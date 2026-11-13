@@ -1,0 +1,15 @@
+Package: teleport-viewer
+Version: @VERSION@-@RELEASE@
+Section: video
+Priority: optional
+Architecture: @ARCH@
+Depends: libasound2t64 | libasound2, libc6 (>= 2.43), libgcc-s1
+Installed-Size: @SIZE@
+Maintainer: Paul Hedderly <paul+github@.mjr.org>
+Description: standalone viewer for OBS Teleport streams
+ Teleport Viewer receives the JPEG video and PCM audio produced by the
+ OBS Teleport plugin and displays it in a native Wayland or X11 window.
+ It discovers senders with the plugin's multicast announcements and can
+ also connect directly.
+ .
+ An MJPEG HTTP mode is included for browser viewing and headless machines.
