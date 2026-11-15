@@ -48,6 +48,10 @@ install -m 0644 teleport-viewer.1 \
 %{_mandir}/man1/teleport-viewer.1*
 
 %changelog
+* Sun Nov 15 2026 Paul Hedderly <paul+github@.mjr.org> - 0.5.0-1
+- Add --hud option and hide the HUD by default
+- Toggle the HUD with H or ?
+
 * Sun Nov 15 2026 Paul Hedderly <paul+github@.mjr.org> - 0.4.0-1
 - Interactive HUD with protocol/frame-rate/audio statistics
 - Live source list with 1-9, Tab and full source menu

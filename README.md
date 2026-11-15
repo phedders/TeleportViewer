@@ -97,7 +97,7 @@ need Gradle or Android Studio. See [android/README.md](android/README.md).
 
 ## Linux packages
 
-`VERSION.txt` is the package version (currently `0.4.0`); `Cargo.toml` must
+`VERSION.txt` is the package version (currently `0.5.0`); `Cargo.toml` must
 match it. The Makefile builds the release binary and native packages:
 
 ```sh
@@ -114,9 +114,9 @@ make install        # install to /usr (use DESTDIR for staging)
 Artifacts are written to `dist/`:
 
 ```
-dist/teleport-viewer_0.4.0-1_amd64.deb
-dist/teleport-viewer-0.4.0-1.x86_64.rpm
-dist/trixie/teleport-viewer_0.4.0-1_amd64.deb
+dist/teleport-viewer_0.5.0-1_amd64.deb
+dist/teleport-viewer-0.5.0-1.x86_64.rpm
+dist/trixie/teleport-viewer_0.5.0-1_amd64.deb
 ```
 
 `make deb-trixie` builds the package inside `debian:trixie-slim` using pinned
