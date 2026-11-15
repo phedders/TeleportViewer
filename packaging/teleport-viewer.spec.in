@@ -48,5 +48,10 @@ install -m 0644 teleport-viewer.1 \
 %{_mandir}/man1/teleport-viewer.1*
 
 %changelog
+* Sun Nov 15 2026 Paul Hedderly <paul+github@.mjr.org> - 0.4.0-1
+- Interactive HUD with protocol/frame-rate/audio statistics
+- Live source list with 1-9, Tab and full source menu
+- Fix libobs audio format mapping for f32 interleaved audio
+
 * Fri Nov 13 2026 Paul Hedderly <paul+github@.mjr.org> - 0.3.0-1
 - Initial package

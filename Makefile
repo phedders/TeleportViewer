@@ -12,10 +12,16 @@ BIN   := target/release/$(PKG)
 
 ARCH_DEB := $(shell dpkg --print-architecture 2>/dev/null || echo amd64)
 ARCH_RPM := $(shell uname -m)
+GLIBC_VERSION ?= $(shell ldd --version 2>/dev/null | head -1 | awk '{print $$NF}')
+GLIBC_VERSION := $(if $(GLIBC_VERSION),$(GLIBC_VERSION),2.41)
+
+TRIXIE_IMAGE ?= teleport-viewer-deb-trixie
+TRIXIE_DIST  := $(DIST)/trixie
+DOCKER       ?= docker
 
 SOURCES := Cargo.toml Cargo.lock VERSION.txt $(shell find src -type f | sort)
 
-.PHONY: all release test check-version install uninstall deb rpm dist apk clean distclean help
+.PHONY: all release test check-version install uninstall deb rpm deb-trixie dist dist-all apk clean distclean help
 
 all: release
 
@@ -63,12 +69,30 @@ deb: release check-version
 	sed -e 's/@VERSION@/$(VERSION)/g' \
 	    -e 's/@RELEASE@/$(RELEASE)/g' \
 	    -e 's/@ARCH@/$(ARCH_DEB)/g' \
+	    -e 's/@GLIBC@/$(GLIBC_VERSION)/g' \
 	    -e "s/@SIZE@/$$size/g" \
 	    packaging/deb/control.in > $(BUILD)/deb/DEBIAN/control
 	(cd $(BUILD)/deb && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
 	dpkg-deb --root-owner-group -Zxz --build $(BUILD)/deb \
 		$(DIST)/$(PKG)_$(VERSION)-$(RELEASE)_$(ARCH_DEB).deb
 	@echo "Debian package: $(DIST)/$(PKG)_$(VERSION)-$(RELEASE)_$(ARCH_DEB).deb"
+
+deb-trixie: check-version
+	@command -v $(DOCKER) >/dev/null || { echo "error: docker is required" >&2; exit 1; }
+	$(DOCKER) build -f packaging/debian-trixie/Dockerfile -t $(TRIXIE_IMAGE) packaging/debian-trixie
+	rm -rf $(TRIXIE_DIST)
+	mkdir -p $(TRIXIE_DIST)
+	$(DOCKER) run --rm \
+		--user "$$(id -u):$$(id -g)" \
+		-e HOME=/tmp \
+		-e CARGO_HOME=/tmp/cargo \
+		-e CARGO_TARGET_DIR=/tmp/target \
+		-v "$(CURDIR)":/src:ro \
+		-v "$(abspath $(TRIXIE_DIST))":/out \
+		-w /src \
+		$(TRIXIE_IMAGE) \
+		bash /src/packaging/debian-trixie/build.sh
+	@echo "Trixie package: $(TRIXIE_DIST)/$(PKG)_$(VERSION)-$(RELEASE)_$(ARCH_DEB).deb"
 
 rpm: release check-version
 	@command -v rpmbuild >/dev/null || { echo "error: rpmbuild is required" >&2; exit 1; }
@@ -94,6 +118,8 @@ rpm: release check-version
 
 dist: deb rpm
 
+dist-all: dist deb-trixie
+
 apk:
 	./android/build-apk.sh
 
@@ -109,8 +135,10 @@ help:
 	@echo "  test       Run cargo tests"
 	@echo "  install    Install to PREFIX (default /usr); uses DESTDIR if set"
 	@echo "  deb        Build a Debian package in $(DIST)/"
+	@echo "  deb-trixie Build a Debian 13 (trixie) package in $(TRIXIE_DIST)/ using Docker"
 	@echo "  rpm        Build an RPM package in $(DIST)/"
 	@echo "  dist       Build both deb and rpm"
+	@echo "  dist-all   Build deb, rpm and the trixie Docker package"
 	@echo "  apk        Build the Android phone and TV APKs"
 	@echo "  clean      Remove build/ and dist/"
 	@echo "  distclean  Also run cargo clean"

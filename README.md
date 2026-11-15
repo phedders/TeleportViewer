@@ -96,14 +96,16 @@ need Gradle or Android Studio. See [android/README.md](android/README.md).
 
 ## Linux packages
 
-`VERSION.txt` is the package version (currently `0.3.0`); `Cargo.toml` must
+`VERSION.txt` is the package version (currently `0.4.0`); `Cargo.toml` must
 match it. The Makefile builds the release binary and native packages:
 
 ```sh
 make release        # cargo build --release
-make deb            # Debian/Ubuntu package
+make deb            # Debian/Ubuntu package (host glibc)
+make deb-trixie     # Debian 13 (trixie) package built in Docker
 make rpm            # RPM package (rpmbuild)
-make dist           # both
+make dist           # host deb + rpm
+make dist-all       # host deb + rpm + trixie deb
 make apk            # phone + Android TV APKs
 make install        # install to /usr (use DESTDIR for staging)
 ```
@@ -111,9 +113,15 @@ make install        # install to /usr (use DESTDIR for staging)
 Artifacts are written to `dist/`:
 
 ```
-dist/teleport-viewer_0.3.0-1_amd64.deb
-dist/teleport-viewer-0.3.0-1.x86_64.rpm
+dist/teleport-viewer_0.4.0-1_amd64.deb
+dist/teleport-viewer-0.4.0-1.x86_64.rpm
+dist/trixie/teleport-viewer_0.4.0-1_amd64.deb
 ```
+
+`make deb-trixie` builds the package inside `debian:trixie-slim` using pinned
+Rust 1.86, so it is compatible with Debian 13 stable regardless of the host
+glibc. It requires Docker. The trixie package depends on `libc6 (>= 2.41)`;
+the host Debian package uses the host glibc version.
 
 Packages install:
 
@@ -127,8 +135,8 @@ Packages install:
 
 The Debian package depends on `libasound2t64 | libasound2`, `libc6 (>= 2.43)`
 and `libgcc-s1`. The RPM requires `alsa-lib`, `glibc >= 2.43` and `libgcc`.
-The glibc requirement reflects the build host; rebuild the package on an older
-distribution if you need to support an older glibc.
+The host Debian/RPM packages reflect the build host's glibc; use `make
+deb-trixie` for a Debian 13 compatible package.
 
 To install without root, stage it:
 

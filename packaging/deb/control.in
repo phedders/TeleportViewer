@@ -3,7 +3,7 @@ Version: @VERSION@-@RELEASE@
 Section: video
 Priority: optional
 Architecture: @ARCH@
-Depends: libasound2t64 | libasound2, libc6 (>= 2.43), libgcc-s1
+Depends: libasound2t64 | libasound2, libc6 (>= @GLIBC@), libgcc-s1
 Installed-Size: @SIZE@
 Maintainer: Paul Hedderly <paul+github@.mjr.org>
 Description: standalone viewer for OBS Teleport streams
