@@ -87,18 +87,18 @@ Sample formats (`libobs` enum values):
 |------:|---------------|-------------:|-----------------|
 | 0     | unknown       | -            | -               |
 | 1     | u8            | 1            | interleaved     |
-| 2     | u8 planar     | 1            | planar          |
-| 3     | s16           | 2            | interleaved     |
-| 4     | s16 planar    | 2            | planar          |
-| 5     | s32           | 4            | interleaved     |
-| 6     | s32 planar    | 4            | planar          |
-| 7     | f32           | 4            | interleaved     |
+| 2     | s16           | 2            | interleaved     |
+| 3     | s32           | 4            | interleaved     |
+| 4     | f32           | 4            | interleaved     |
+| 5     | u8 planar     | 1            | planar          |
+| 6     | s16 planar    | 2            | planar          |
+| 7     | s32 planar    | 4            | planar          |
 | 8     | f32 planar    | 4            | planar          |
 
 Planar layout is `channel0[frames]`, `channel1[frames]`, ... (all frames of the
 first channel, then all frames of the second, and so on).
 
-OBS commonly sends format 7 (interleaved f32). The plugin's `ToWAVE` converts
+OBS commonly sends format 4 (interleaved f32). The plugin's `ToWAVE` converts
 planar OBS audio to interleaved before writing the packet.
 
 ### ANJA packets

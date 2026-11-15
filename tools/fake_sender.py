@@ -28,7 +28,7 @@ import time
 from PIL import Image, ImageDraw, ImageFont
 
 MULTICAST = ("239.255.255.250", 9999)
-AUDIO_FORMAT_FLOAT = 7
+AUDIO_FORMAT_FLOAT = 4
 
 
 def make_clock_frame(width: int, height: int, index: int) -> bytes:

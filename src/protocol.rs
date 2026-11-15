@@ -201,12 +201,12 @@ impl ImageHeader {
 pub enum AudioFormat {
     Unknown = 0,
     U8 = 1,
-    U8Planar = 2,
-    S16 = 3,
-    S16Planar = 4,
-    S32 = 5,
-    S32Planar = 6,
-    F32 = 7,
+    S16 = 2,
+    S32 = 3,
+    F32 = 4,
+    U8Planar = 5,
+    S16Planar = 6,
+    S32Planar = 7,
     F32Planar = 8,
 }
 
@@ -215,12 +215,12 @@ impl AudioFormat {
         Some(match value {
             0 => Self::Unknown,
             1 => Self::U8,
-            2 => Self::U8Planar,
-            3 => Self::S16,
-            4 => Self::S16Planar,
-            5 => Self::S32,
-            6 => Self::S32Planar,
-            7 => Self::F32,
+            2 => Self::S16,
+            3 => Self::S32,
+            4 => Self::F32,
+            5 => Self::U8Planar,
+            6 => Self::S16Planar,
+            7 => Self::S32Planar,
             8 => Self::F32Planar,
             _ => return None,
         })
@@ -513,7 +513,8 @@ mod tests {
 
     #[test]
     fn audio_format_properties() {
-        assert_eq!(AudioFormat::from_i32(7), Some(AudioFormat::F32));
+        assert_eq!(AudioFormat::from_i32(4), Some(AudioFormat::F32));
+        assert_eq!(AudioFormat::from_i32(7), Some(AudioFormat::S32Planar));
         assert_eq!(AudioFormat::from_i32(99), None);
         assert!(AudioFormat::F32Planar.is_planar());
         assert!(!AudioFormat::F32.is_planar());

@@ -247,16 +247,16 @@ final class PcmPlayer {
 
     private static int bytesPerSample(int format) {
         switch (format) {
-            case 1:
-            case 2:
+            case 1: // u8
+            case 5: // u8 planar
                 return 1;
-            case 3:
-            case 4:
+            case 2: // s16
+            case 6: // s16 planar
                 return 2;
-            case 5:
-            case 6:
-            case 7:
-            case 8:
+            case 3: // s32
+            case 7: // s32 planar
+            case 4: // f32
+            case 8: // f32 planar
                 return 4;
             default:
                 return 0;
@@ -265,7 +265,7 @@ final class PcmPlayer {
 
     private static float[] decode(
             int format, byte[] data, int speakers, int frames, int outChannels) {
-        boolean planar = format == 2 || format == 4 || format == 6 || format == 8;
+        boolean planar = format >= 5 && format <= 8;
         float[] out = new float[frames * outChannels];
 
         for (int frame = 0; frame < frames; frame++) {
@@ -295,15 +295,15 @@ final class PcmPlayer {
 
         switch (format) {
             case 1: // u8
-            case 2: // u8 planar
+            case 5: // u8 planar
                 return ((data[offset] & 0xff) - 128) / 128f;
-            case 3: // s16
-            case 4: // s16 planar
+            case 2: // s16
+            case 6: // s16 planar
                 return (short) ((data[offset] & 0xff) | (data[offset + 1] << 8)) / 32768f;
-            case 5: // s32
-            case 6: // s32 planar
+            case 3: // s32
+            case 7: // s32 planar
                 return int32(data, offset) / 2147483648f;
-            case 7: // f32
+            case 4: // f32
             case 8: // f32 planar
                 return Float.intBitsToFloat(int32(data, offset));
             default:
