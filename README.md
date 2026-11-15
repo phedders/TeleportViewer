@@ -43,7 +43,8 @@ $ teleport-viewer --http 0.0.0.0:8080
 - Native window on Wayland or X11, resizable, aspect-ratio preserving,
   letterboxed.
 - HUD overlay with source, protocol/version, resolution, JPEG frame rate,
-  packet/drop/byte counters and audio format. Toggle with `H`.
+  packet/drop/byte counters and audio format. Hidden by default; toggle with
+  `H` or `?`, or start with `--hud`.
 - Live source list from multicast discovery; select sources with `1`-`9`,
   `Tab` / `Shift+Tab` or the arrow keys without leaving the viewer.
 - Audio playback through the default device: all libobs sample formats
@@ -155,6 +156,7 @@ Options:
       --stream <NAME>        Only use discovered streams whose name contains this
       --timeout <SECONDS>    Discovery wait [default: 5]
       --no-audio             Do not play audio
+      --hud                  Show the HUD at startup (toggle with H or ?)
       --http [<ADDR:PORT>]   Serve MJPEG over HTTP instead of opening a window
                              [default listen address: 127.0.0.1:8080]
   -v, --verbose...           Increase log verbosity
@@ -173,6 +175,9 @@ teleport-viewer --stream studio
 
 # Skip discovery
 teleport-viewer --connect 192.168.1.10:9998
+
+# Start with the HUD visible (default is a clean video view)
+teleport-viewer --hud
 
 # Find the port to use with --connect
 teleport-viewer --list --timeout 3
@@ -196,7 +201,7 @@ teleport-viewer --no-audio --connect 192.168.1.10:9998
 | `Tab` / `Shift+Tab` | Next / previous source |
 | `Right` / `Left`, `PageDown` / `PageUp`, `]` / `[` | Cycle sources |
 | `F` or `F11` | Toggle fullscreen |
-| `H` | Show/hide the HUD |
+| `H` or `?` | Show/hide the HUD (hidden by default) |
 | `I` | Log the current stream summary |
 | `Esc` | Close the menu, leave fullscreen, or quit |
 | `Q` | Quit |

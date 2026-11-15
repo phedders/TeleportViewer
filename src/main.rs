@@ -41,6 +41,10 @@ struct Args {
     #[arg(long)]
     no_audio: bool,
 
+    /// Show the HUD at startup (toggle with H or ?).
+    #[arg(long)]
+    hud: bool,
+
     /// Serve the stream as MJPEG over HTTP instead of opening a window.
     ///
     /// The optional value is the listen address (default 127.0.0.1:8080).
@@ -97,7 +101,7 @@ fn run(args: Args) -> Result<()> {
         return http::serve(addr, rx, target.name);
     }
 
-    window::run_viewer(target.name, target.addr, !args.no_audio)
+    window::run_viewer(target.name, target.addr, !args.no_audio, args.hud)
 }
 
 struct Target {

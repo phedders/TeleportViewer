@@ -33,7 +33,12 @@ type WindowHandle = Arc<Window>;
 type Surface = softbuffer::Surface<WindowHandle, WindowHandle>;
 
 /// Open the native viewer and run until the window is closed.
-pub fn run_viewer(name: String, addr: SocketAddr, enable_audio: bool) -> Result<()> {
+pub fn run_viewer(
+    name: String,
+    addr: SocketAddr,
+    enable_audio: bool,
+    show_hud: bool,
+) -> Result<()> {
     let (tx, rx) = mpsc::sync_channel(512);
     let reader = spawn_reader(addr, name.clone(), tx.clone());
 
@@ -68,6 +73,7 @@ pub fn run_viewer(name: String, addr: SocketAddr, enable_audio: bool) -> Result<
         reader,
         audio,
         enable_audio,
+        show_hud,
         name,
         addr,
     );
@@ -167,6 +173,7 @@ impl App {
         reader: ReaderHandle,
         audio: Option<AudioPlayer>,
         audio_enabled: bool,
+        hud_visible: bool,
         name: String,
         addr: SocketAddr,
     ) -> Self {
@@ -201,7 +208,7 @@ impl App {
             dropped_frames: 0,
             stats: StatsSnapshot::default(),
             audio_info: None,
-            hud_visible: true,
+            hud_visible,
             fullscreen: false,
             modifiers: ModifiersState::empty(),
             menu_open: false,
@@ -682,9 +689,10 @@ impl App {
             center,
             scale,
             help: if width < 700 {
-                "1-9 src  M menu  Tab  F  H  Esc".to_string()
+                "1-9 src  M menu  Tab  F  H/? hud  Esc".to_string()
             } else {
-                "1-9 source   M menu   Tab/Shift+Tab   F fullscreen   H hud   Esc quit".to_string()
+                "1-9 source   M menu   Tab/Shift+Tab   F fullscreen   H/? hud   Esc quit"
+                    .to_string()
             },
         }
     }
@@ -809,7 +817,7 @@ impl App {
                 let text = text.to_lowercase();
                 match text.as_str() {
                     "f" => self.toggle_fullscreen(),
-                    "h" => {
+                    "h" | "?" => {
                         self.hud_visible = !self.hud_visible;
                         self.dirty = true;
                     }
