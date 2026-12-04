@@ -7,7 +7,7 @@ Summary:        Standalone viewer for OBS Teleport streams
 License:        GPL-2.0-or-later
 BuildArch:      @ARCH@
 Source0:        %{name}-%{version}.tar.gz
-Requires:       glibc >= 2.43
+Requires:       glibc >= @GLIBC@
 Requires:       alsa-lib
 Requires:       libgcc
 AutoReqProv:    no

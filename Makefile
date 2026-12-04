@@ -108,6 +108,7 @@ rpm: release check-version
 	tar -C $(abspath $(BUILD)/rpm/root) -czf \
 		$(BUILD)/rpm/SOURCES/$(PKG)-$(VERSION).tar.gz $(PKG)-$(VERSION)
 	sed -e 's/@VERSION@/$(VERSION)/g' -e 's/@ARCH@/$(ARCH_RPM)/g' \
+		-e 's/@GLIBC@/$(GLIBC_VERSION)/g' \
 		packaging/$(PKG).spec.in > $(BUILD)/rpm/SPECS/$(PKG).spec
 	rpmbuild -bb \
 		--define "_topdir $(abspath $(BUILD)/rpm)" \
