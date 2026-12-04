@@ -15,7 +15,8 @@ concurrency:
 jobs:
   packages:
     name: Debian and RPM packages
-    runs-on: ubuntu-latest
+    # Build on an older glibc so the packages also run on Debian 13 / newer.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
