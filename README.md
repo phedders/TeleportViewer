@@ -3,6 +3,9 @@
 [![CI](https://github.com/phedders/TeleportViewer/actions/workflows/ci.yml/badge.svg)](https://github.com/phedders/TeleportViewer/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/phedders/TeleportViewer)](https://github.com/phedders/TeleportViewer/releases)
 
+This repository uses Git's SHA-256 object format; cloning requires Git 2.30 or
+newer.
+
 A standalone viewer for [OBS Teleport](https://github.com/fzwoch/obs-teleport)
 streams. It receives the same JPEG + PCM feed the OBS plugin sends, so you can
 watch a Teleport source **without installing OBS on the viewing machine**.
@@ -128,7 +131,8 @@ glibc. It requires Docker. The trixie package depends on `libc6 (>= 2.41)`;
 the host Debian package uses the host glibc version.
 
 Tagged releases (`v*`) are built by `.github/workflows/release.yml` and publish
-the host Debian/RPM packages plus `SHA256SUMS` on GitHub Releases.
+the Debian/RPM packages plus `SHA256SUMS` on GitHub Releases. Release packages
+are built on Ubuntu 24.04 and require glibc 2.39 or newer.
 
 Packages install:
 
