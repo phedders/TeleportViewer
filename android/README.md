@@ -64,7 +64,13 @@ adb install -r android/build/teleport-viewer-tv-debug.apk
 ```
 
 The APKs are signed with `android/debug.keystore` (generated on first build,
-git-ignored). Replace it with a release keystore before distributing.
+git-ignored). Replace it with a release keystore before distributing a
+production build.
+
+Prebuilt phone and Android TV APKs are attached to
+[GitHub releases](https://github.com/phedders/TeleportViewer/releases) as
+debug-signed convenience builds. F-Droid packaging is planned and will use
+F-Droid's own signing key.
 
 ### Toolchain overrides
 

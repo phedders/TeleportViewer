@@ -295,6 +295,10 @@ keep the picture current. Untick *Low latency* for full-frame playback if you
 prefer to never skip a frame.
 
 The debug APK is built with `./android/build-apk.sh` (no Gradle required).
+Prebuilt phone and TV APKs are attached to
+[GitHub releases](https://github.com/phedders/TeleportViewer/releases) as
+debug-signed convenience builds. F-Droid packaging is planned; F-Droid will
+build and sign its own release.
 
 ## Testing without OBS
 

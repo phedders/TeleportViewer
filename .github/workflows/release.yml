@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   packages:
-    name: Debian and RPM packages
+    name: Linux and Android packages
     # Build on an older glibc so the packages also run on Debian 13 / newer.
     runs-on: ubuntu-24.04
     steps:
@@ -33,12 +33,41 @@ jobs:
             echo "VERSION.txt ($version) does not match tag ${GITHUB_REF_NAME}" >&2
             exit 1
           fi
-      - name: Build packages
+      - name: Verify Android version
+        run: |
+          version="$(cat VERSION.txt)"
+          for manifest in \
+            android/app/src/main/AndroidManifest.xml \
+            android/app/src/tv/AndroidManifest.xml; do
+            android_version="$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$manifest")"
+            if [ "$android_version" != "$version" ]; then
+              echo "$manifest has versionName $android_version, expected $version" >&2
+              exit 1
+            fi
+          done
+      - name: Build Linux packages
         run: make dist
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Build Android APKs
+        run: |
+          ./android/build-apk.sh
+          version="$(cat VERSION.txt)"
+          cp android/build/teleport-viewer-debug.apk \
+            "dist/teleport-viewer-${version}-android-debug.apk"
+          cp android/build/teleport-viewer-tv-debug.apk \
+            "dist/teleport-viewer-${version}-android-tv-debug.apk"
       - name: Checksums
         run: |
           cd dist
-          sha256sum -- *.deb *.rpm > SHA256SUMS
+          sha256sum -- *.deb *.rpm *.apk > SHA256SUMS
           cat SHA256SUMS
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
@@ -47,4 +76,5 @@ jobs:
           files: |
             dist/*.deb
             dist/*.rpm
+            dist/*.apk
             dist/SHA256SUMS

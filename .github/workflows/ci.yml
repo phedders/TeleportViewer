@@ -25,3 +25,32 @@ jobs:
         run: cargo test --locked
       - name: Build release
         run: cargo build --release --locked
+
+  android:
+    name: Android APKs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Build APKs
+        run: ./android/build-apk.sh
+      - name: Verify Android version
+        run: |
+          version="$(cat VERSION.txt)"
+          for manifest in \
+            android/app/src/main/AndroidManifest.xml \
+            android/app/src/tv/AndroidManifest.xml; do
+            android_version="$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$manifest")"
+            if [ "$android_version" != "$version" ]; then
+              echo "$manifest has versionName $android_version, expected $version" >&2
+              exit 1
+            fi
+          done
